@@ -20,12 +20,9 @@ enum TitleBar {
     /// Standard 28 pt macOS title bar and absolute deepest a window's top title/toolbar band may extend.
     static let standardHeight: CGFloat = 28
     static let maxDepth: CGFloat = 46
-    /// On a full-screen Space, how far from the screen's top edge (covering the notch/menu-bar bezel plus a revealed
-    /// title/tab strip) a swipe is accepted.
-    static let maxFullScreenTop: CGFloat = 88
-    static let maxFullScreenStripDepth: CGFloat = 64
-    /// Radius (in points) within which a stationary pointer can immediately re-snap a window that just zoomed or snapped.
-    static let sameSpotRadius: CGFloat = 24
+    static func isInTopBand(_ point: CGPoint, of frame: CGRect) -> Bool {
+        frame.contains(point) && point.y - frame.minY <= maxDepth
+    }
 
     /// System UI owners whose windows are never application windows to snap or resize.
     static let ignoredOwners: Set<String> = [

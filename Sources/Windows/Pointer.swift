@@ -3,9 +3,14 @@ import AppKit
 /// The small picture of the screen that stands in for the pointer during a swipe: a black tile with a
 /// white edge, and the part of the screen the window will take in solid white.
 enum Pointer {
+    private final class PreviewPanel: NSPanel {
+        override var canBecomeKey: Bool { false }
+        override var canBecomeMain: Bool { false }
+    }
+
     private static let size = CGSize(width: 26, height: 17)
     private static let panel: NSPanel = {
-        let panel = NSPanel(floating: CGRect(origin: .zero, size: size), level: NSWindow.Level(NSWindow.Level.screenSaver.rawValue + 3))
+        let panel = PreviewPanel(floating: CGRect(origin: .zero, size: size), level: NSWindow.Level(NSWindow.Level.screenSaver.rawValue + 3))
         panel.ignoresMouseEvents = true
         panel.contentView = PointerTile(frame: CGRect(origin: .zero, size: size))
         return panel
