@@ -3,6 +3,11 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.9 - 2026-11-29
+
+### Changed
+- Left and right half-screen snaps meet edge to edge. A one-pixel white line grows from the center of the split and fades in 90 ms after the window lands. Reduce Motion skips the effect.
+
 ## 0.10.8 - 2026-11-29
 
 ### Changed
