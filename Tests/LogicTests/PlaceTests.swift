@@ -39,3 +39,17 @@ let screen = CGRect(x: 0, y: 0, width: 1, height: 1)
     #expect(Place.close.color == .systemRed)
     #expect([Place.left, .right, .fill, .topLeft, .topRight, .lowLeft, .lowRight].allSatisfy { $0.color == .white })
 }
+
+@Test func firstDesktopFrameAllowsPlacementDuringFullScreenExit() {
+    let frame = CGRect(x: 0, y: 0, width: 1512, height: 982)
+    for place in [Place.left, .right, .fill, .topLeft, .topRight, .lowLeft, .lowRight] {
+        #expect(place.canPlaceOnDesktop(windowFull: false, spaceFull: false, frame: frame))
+        #expect(!place.canPlaceOnDesktop(windowFull: true, spaceFull: false, frame: frame))
+        #expect(!place.canPlaceOnDesktop(windowFull: nil, spaceFull: false, frame: frame))
+        #expect(!place.canPlaceOnDesktop(windowFull: false, spaceFull: true, frame: frame))
+        #expect(!place.canPlaceOnDesktop(windowFull: false, spaceFull: false, frame: .zero))
+    }
+    for place in [Place.minimize, .full, .close] {
+        #expect(!place.canPlaceOnDesktop(windowFull: false, spaceFull: false, frame: frame))
+    }
+}
