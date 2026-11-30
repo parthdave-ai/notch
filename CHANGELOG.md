@@ -6,7 +6,7 @@ What changed in each release of Notch, newest first. A version is three numbers,
 ## 0.10.10 - 2026-11-30
 
 ### Changed
-- The miniature swipe preview opens into a four-pane grid with a bracketed selection and distinct full-screen, minimise and close symbols.
+- When a title-bar swipe starts, the arrow fades and four corner brackets open from its tip around a miniature layout in 190 ms. The selection tracks your fingers, and releasing early snaps immediately.
 - Halves, quarters, fill and native full screen now mark their actual window corners for 120 ms. Minimise and close animate at the pointer. Reduce Motion keeps the preview static.
 
 ## 0.10.9 - 2026-11-29
