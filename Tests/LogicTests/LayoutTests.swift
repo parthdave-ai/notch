@@ -183,6 +183,27 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
     #expect(WindowList.target(at: point, on: screen, fullScreen: false, in: [systemOverlay, note], ownApp: 99, cursorLevel: 100)?.number == 42)
 }
 
+@Test func quickFullScreenFollowUpUsesOnlyTheOriginalPointAppAndWindow() {
+    let window = Target(app: 10, number: 42, frame: across(300, 600), fullScreen: false, filled: false)
+    let button = CGPoint(x: 52, y: 318)
+    let entry = FullScreenEntry(window: window, point: button, since: 10)
+    let follow = entry.target(at: button, now: 10.1, frontApp: 10)
+    #expect(follow?.followingEntry == true)
+    #expect(follow?.number == 42)
+    #expect(follow?.fullScreen == true)
+    #expect(entry.target(at: CGPoint(x: 60, y: 318), now: 10.1, frontApp: 10) == nil)
+    #expect(entry.target(at: button, now: 12, frontApp: 10) == nil)
+    #expect(entry.target(at: button, now: 10.1, frontApp: 11) == nil)
+}
+
+@Test func onlySidewaysTravelClaimsAFullScreenFollowUp() {
+    #expect(FullScreenEntry.direction(CGPoint(x: 2, y: 1)) == .undecided)
+    #expect(FullScreenEntry.direction(CGPoint(x: -25, y: 2)) == .horizontal)
+    #expect(FullScreenEntry.direction(CGPoint(x: 25, y: -2)) == .horizontal)
+    #expect(FullScreenEntry.direction(CGPoint(x: 0, y: 25)) == .pass)
+    #expect(FullScreenEntry.direction(CGPoint(x: 25, y: 25)) == .pass)
+}
+
 @Test func topToolbarMustBeAnchoredAtTopOfWindow() {
     let window = CGRect(x: 100, y: 100, width: 900, height: 650)
     let topBar = CGRect(x: 100, y: 100, width: 900, height: 44)
