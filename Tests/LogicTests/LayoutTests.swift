@@ -174,6 +174,15 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
     #expect(target(y: 390, windows: [note]) == nil)
 }
 
+@Test func aScreenWideOverlayDoesNotBlockDesktopTitleBars() {
+    let screen = across(0, 982)
+    let systemOverlay = WindowList.Entry(layer: 20, app: 11, owner: "Window Server", number: 11, frame: screen, seen: true)
+    let note = WindowList.Entry(layer: 0, app: 10, owner: "Notes", number: 42,
+                                frame: CGRect(x: 200, y: 300, width: 900, height: 600), seen: true)
+    let point = CGPoint(x: 400, y: 319)
+    #expect(WindowList.target(at: point, on: screen, fullScreen: false, in: [systemOverlay, note], ownApp: 99, cursorLevel: 100)?.number == 42)
+}
+
 @Test func topToolbarMustBeAnchoredAtTopOfWindow() {
     let window = CGRect(x: 100, y: 100, width: 900, height: 650)
     let topBar = CGRect(x: 100, y: 100, width: 900, height: 44)
