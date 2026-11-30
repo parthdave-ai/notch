@@ -2,6 +2,7 @@
 build/
 .build/
 dist/
+/Notch.dmg
 .DS_Store
 # Working files that stay on the maintainer's Mac: icon studies, the website's test tools, editor settings.
 Icon/

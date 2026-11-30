@@ -176,7 +176,7 @@ a bay is `.pair__name` over `.pair__line` (15/600 over 14/400), along a bay's fo
 
 ## Before publishing
 
-- **Download and source links.** The nav and hero point to the download card. Its button links to `Notch.app.zip` on the canonical repository’s main branch. Repository links point to `parthdave-ai/notch`.
+- **Download and source links.** The nav and hero point to the download card. Its button downloads the `Notch.dmg` asset from the latest public GitHub release. Keep that asset name consistent across releases. Repository links point to `parthdave-ai/notch`.
 - **The link's picture.** Render `assets/og.png` again from the finished page, served as in the first paragraph:
   ```sh
   node lab/shot.mjs http://localhost:4173/ --w 1440 --h 756 --dpr 0.8333334 --reduced --wait 1500 --out assets/og --eval "const s = document.createElement('style'); s.textContent = '.nav,.skip,.pill,.hero__cta,.hero__fine,.hero__hint{display:none!important}.hero{padding-top:64px!important}'; document.head.append(s); dispatchEvent(new Event('resize')); document.querySelectorAll('.mbar__clock').forEach(e => { e.textContent = Kit.clock(new Date(2026, 10, 17, 9, 41)); }); await new Promise(r => setTimeout(r, 600));"

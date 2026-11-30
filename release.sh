@@ -81,12 +81,7 @@ trap 'rm -rf "$TMP"' EXIT
 ditto -c -k --norsrc --keepParent "$APP" "$ZIP"
 
 # The disk image: the app and a link to Applications to drag it onto.
-# (macOS 27 calls hdiutil create deprecated but still runs it. The new way: diskutil image create from.)
-mkdir "$TMP/dmg"
-ditto "$APP" "$TMP/dmg/$APP"
-ln -s /Applications "$TMP/dmg/Applications"
-hdiutil create -quiet -volname "$NAME" -srcfolder "$TMP/dmg" -format UDZO -ov "$DMG"
-hdiutil verify -quiet "$DMG"
+scripts/package-dmg.sh "$APP" "$DMG"
 
 # What people download: unpack the zip with plain unzip, the strictest way, and check the app in it.
 unzip -q "$ZIP" -d "$TMP/unzipped"
@@ -108,13 +103,9 @@ $CHANGES
 
 Needs a Mac with Apple silicon and macOS $MIN or newer.
 
-1. Download $NAME-$VERSION.dmg, open it, and drag $NAME to Applications.
-2. Open $NAME. macOS blocks it the first time, because it is not notarized by Apple.
-3. Go to System Settings → Privacy & Security, and click Open Anyway.
-
-Or, in Terminal: \`xattr -dr com.apple.quarantine /Applications/$NAME.app\`
-
-Each new version needs this once. A copy you build yourself with \`./build.sh\` opens with no warning.
+1. Quit any running copy of $NAME. Open $NAME-$VERSION.dmg and drag $NAME onto Applications.
+2. Eject the disk image and open $NAME from Applications.
+3. This build is signed ad hoc. If macOS says Apple could not verify $NAME and you trust your download, choose Open Anyway in System Settings → Privacy & Security.
 
 ## SHA-256
 

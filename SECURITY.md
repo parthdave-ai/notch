@@ -12,7 +12,7 @@ Include what you can:
   nothing at all;
 - the steps, or a small proof;
 - the Notch version, the macOS version and build, and the Mac model (COPY REPORT in Settings copies them);
-- where your copy came from, such as the repository’s ZIP, a tagged release, or your own build.
+- where your copy came from, such as the release DMG, the ZIP, or your own build.
 
 What happens next:
 - You should hear back within a week.

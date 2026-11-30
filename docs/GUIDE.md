@@ -87,40 +87,24 @@ COPY REPORT from Settings into it.
 
 ## Install
 
+**Install with Finder**
+
+1. Download and open the current [Notch.dmg](https://github.com/parthdave-ai/notch/releases/latest/download/Notch.dmg). If you already have Notch, quit the running copy.
+2. Drag **Notch** onto **Applications** in the disk image. Eject the disk image when the copy finishes.
+3. Open **Notch** from **Applications**. If macOS says Apple could not verify the app, dismiss the alert.
+4. If you trust the download and want to proceed, open **System Settings → Privacy & Security**, scroll to **Security**, and choose **Open Anyway** beside Notch. Confirm when prompted. [Apple’s first-open guidance](https://support.apple.com/guide/mac-help/mh40617/mac).
+
+If you prefer a [ZIP archive](https://github.com/parthdave-ai/notch/releases/latest/download/Notch.zip), double-click it in Finder, move **Notch** into **Applications**, then follow steps 3 and 4.
+
 **Install from Terminal.** The installer downloads the packaged app from the repository, checks its signature, stages it in Applications and opens it after replacement. [Read the installer](../install.sh).
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/parthdave-ai/notch/main/install.sh | sh
 ```
 
-**Install with Finder**
+On first launch, a card under the notch introduces the panel and offers START AT LOGIN. Each tool requests its permissions when you first use it.
 
-1. Download the current [Notch.app.zip](https://github.com/parthdave-ai/notch/raw/refs/heads/main/Notch.app.zip).
-2. Double-click the archive, then move **Notch** into **Applications**. Quit the previous copy before replacing it.
-3. Open Notch. If macOS says Apple could not verify it, click **Done**.
-4. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside Notch.
-5. Confirm when macOS asks, using your login password or Touch ID if prompted.
-
-Notch opens, and from then on it opens like any other app. The Open Anyway button stays for about an hour after you
-tried to open the app. Each new version you download needs steps 3 to 5 once.
-
-The first time it opens, a card under the notch shows where the panel is, says that nothing you do here leaves this
-Mac and that each tool asks for its permission the first time, and offers START AT LOGIN.
-
-**Or, in Terminal.** After step 2, this line removes the mark macOS puts on downloaded files, so it does not ask at
-all. Do this only for an app you trust.
-
-```sh
-xattr -dr com.apple.quarantine /Applications/Notch.app
-```
-
-**Why the warning.** macOS checks every app downloaded from the internet the first time it opens. Developers in
-Apple's paid program (99 USD a year) can have their apps notarized: Apple scans each one, and macOS then opens it after
-one question. Notch is free and not notarized. It is signed "ad hoc": the signature shows the app was not changed
-after it was signed, but not who signed it. So macOS blocks it until you say yes. If you would rather not, build it
-yourself (below): a copy built on your own Mac opens with no warning.
-
-**To check the extracted app**, run `codesign --verify --strict /Applications/Notch.app`. Verification succeeds without printing anything. If it fails, download a fresh archive from the repository.
+**About the signature.** This release uses an ad hoc signature and has no Apple notarization ticket. To check the installed bundle’s integrity, run `codesign --verify --strict /Applications/Notch.app`. A successful check exits silently. Download a fresh copy from the [GitHub releases](https://github.com/parthdave-ai/notch/releases) if verification fails.
 
 **Updates.** Find the installed version in **Settings → System**. Run the installer again to update, or quit Notch and replace it with the new copy in Finder. Your saved preferences carry over.
 

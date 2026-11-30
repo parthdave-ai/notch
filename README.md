@@ -9,7 +9,7 @@ Free, open source, and nothing leaves your Mac.</p>
 
 <a href="https://whatdoesthefoxsay2u.github.io/notch/"><img src="https://img.shields.io/badge/See_it_in_action-the_Notch_website_%E2%86%92-EF9F27?style=for-the-badge&labelColor=111111" height="38" alt="See it in action: the Notch website"></a>
 
-<a href="https://github.com/parthdave-ai/notch/raw/refs/heads/main/Notch.app.zip"><img src="https://img.shields.io/badge/Download_for_Mac-free-ffffff?style=for-the-badge&labelColor=111111&logo=apple&logoColor=white" height="38" alt="Download Notch for Mac, free"></a>
+<a href="https://github.com/parthdave-ai/notch/releases/latest/download/Notch.dmg"><img src="https://img.shields.io/badge/Download_for_Mac-free-ffffff?style=for-the-badge&labelColor=111111&logo=apple&logoColor=white" height="38" alt="Download Notch for Mac as a disk image"></a>
 
 <sub>Apple silicon · macOS 26 or later · MIT</sub>
 
@@ -23,7 +23,11 @@ Free, open source, and nothing leaves your Mac.</p>
 
 ## Install
 
-Unzip **[Notch.app.zip](https://github.com/parthdave-ai/notch/raw/refs/heads/main/Notch.app.zip)** and move Notch into Applications, or run the installer in Terminal.
+1. Download and open **[Notch.dmg](https://github.com/parthdave-ai/notch/releases/latest/download/Notch.dmg)**. If you're updating, quit the running copy of Notch first.
+2. Drag **Notch** onto **Applications** inside the disk image. Eject the disk image, then open Notch from Applications.
+3. This build is signed ad hoc. If macOS says Apple could not verify Notch and you trust the download, open **System Settings → Privacy & Security → Open Anyway**.
+
+The same app is available as a [ZIP](https://github.com/parthdave-ai/notch/releases/latest/download/Notch.zip). You can also install from Terminal.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/parthdave-ai/notch/main/install.sh | sh
