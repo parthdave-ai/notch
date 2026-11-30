@@ -42,7 +42,7 @@ enum WindowList {
         guard screen.contains(point) else { return nil }
         let windows = list.filter { $0.seen && $0.layer < cursorLevel }
         let hit = windows.first {
-            $0.frame.contains(point) && !($0.layer != 0 && $0.app == ownApp)
+            $0.frame.contains(point) && !($0.layer != 0 && ($0.app == ownApp || $0.frame == screen))
         }
         func tall(_ entry: Entry) -> Bool { entry.frame.height >= screen.height * 0.85 }
         if fullScreen {

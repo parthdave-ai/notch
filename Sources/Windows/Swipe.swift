@@ -50,7 +50,7 @@ enum Swipe {
     static func start(ask: Bool) -> String? {
         guard Permissions.trusted(ask: ask), Watchdog.allowed() else { return "NEEDS ACCESSIBILITY PERMISSION" }
         if tap == nil {
-            guard let port = EventTap.make(CGEventMask(1 << CGEventType.scrollWheel.rawValue | 1 << EventCodes.gesture), at: .cgSessionEventTap,
+            guard let port = EventTap.make(CGEventMask(1 << CGEventType.scrollWheel.rawValue | 1 << EventCodes.gesture),
                                            callback: { _, type, event, _ in Swipe.route(type, event).map(Unmanaged.passUnretained) }) else {
                 if !refused { Log.failed(.windows, "macOS refused the scroll tap") }
                 refused = true
@@ -189,7 +189,7 @@ enum Swipe {
         guard let copy = event.copy() else { return }
         copy.setIntegerValueField(.eventSourceUserData, value: mark)
         posted = CACurrentMediaTime()
-        replay.async { copy.post(tap: .cgSessionEventTap) }
+        replay.async { copy.post(tap: .cghidEventTap) }
     }
 
     private static func reset() {

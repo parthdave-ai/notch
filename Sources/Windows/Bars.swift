@@ -17,10 +17,10 @@ enum Bars {
                   !CGEventSource.buttonState(.combinedSessionState, button: .left),
                   !CGEventSource.buttonState(.combinedSessionState, button: .right) else { return answer(nil) }
             var display = CGDirectDisplayID(0), found = UInt32(0)
-            guard CGGetDisplaysWithPoint(point, 1, &display, &found) == .success, found > 0,
-                  let target = WindowList.target(at: point, on: CGDisplayBounds(display), fullScreen: Spaces.fullScreen(on: display),
+            if CGGetDisplaysWithPoint(point, 1, &display, &found) != .success || found == 0 { display = CGMainDisplayID() }
+            guard let target = WindowList.target(at: point, on: CGDisplayBounds(display), fullScreen: Spaces.fullScreen(on: display),
                                                  in: WindowList.read(), ownApp: getpid(), cursorLevel: Int(CGWindowLevelForKey(.cursorWindow))),
-                  verify(at: point, for: target, by: deadline), CACurrentMediaTime() < deadline else { return answer(nil) }
+                  verify(at: point, for: target, by: deadline) else { return answer(nil) }
             answer(target)
         }
     }
