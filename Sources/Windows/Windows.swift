@@ -1,16 +1,5 @@
 import AppKit
 
-/// A window as the window list showed it when the fingers came down on it.
-struct Target {
-    let app: pid_t
-    let number: CGWindowID   // the window server's own number for it: it finds the window again after a move, or among windows that share a frame
-    let frame: CGRect        // where it was, measured from the top left of the main screen
-    let fullScreen: Bool     // it was on a full-screen Space
-    let filled: Bool         // it took its whole screen but the menu bar and the Dock: a swipe up then means full screen
-    var titleStrip = false   // began on a full-screen top band or revealed title strip
-    var continued = false    // stationary-pointer continuation right after snapping this window
-}
-
 /// Moves other apps' windows, minimises and closes them, and takes them into and out of the Mac's own full screen,
 /// all through Accessibility. An app may take its time to answer, so all of it runs here, on a queue of its own:
 /// neither the trackpad's tap nor Notch's main thread ever waits for an app, and every question to an app carries
@@ -280,11 +269,11 @@ enum Windows {
     /// Only a window still there with nothing new after 1.5 seconds says so under the notch.
     private static func close(_ job: Job) {
         guard let button = job.window.element(kAXCloseButtonAttribute, limit: limit) else { return tell("WILL NOT CLOSE", "a window's close button was not found") }
-        let before = Set(onScreen(job.target.app))
+        let before = Set(WindowList.numbers(onScreenFor: job.target.app))
         let pressed = AXUIElementPerformAction(button, kAXPressAction as CFString)
         wait(job, most: 1.5, until: {
             if kill(job.target.app, 0) != 0, errno == ESRCH { return true }   // closed, and its app quit
-            let now = Set(onScreen(job.target.app))
+            let now = Set(WindowList.numbers(onScreenFor: job.target.app))
             if !now.contains(job.id) { return true }              // closed
             if !now.subtracting(before).isEmpty { return true }   // the app is asking first
             return false

@@ -1,6 +1,15 @@
 import CoreGraphics
 import Foundation
 
+/// A window as the window server showed it at the start of a gesture.
+struct Target {
+    let app: pid_t
+    let number: CGWindowID
+    let frame: CGRect
+    let fullScreen: Bool
+    let filled: Bool   // a swipe up from a window filling the usable screen enters native full screen
+}
+
 /// The windows on screen, as the window server lists them, front to back. No app is asked anything.
 enum WindowList {
     /// One window in the list.
@@ -22,11 +31,42 @@ enum WindowList {
                   frame: ($0[kCGWindowBounds] as? NSDictionary).flatMap(CGRect.init(dictionaryRepresentation:)) ?? .zero, seen: ($0[kCGWindowAlpha] as? Double ?? 1) > 0)
         }
     }
-}
 
-extension Windows {
     /// The numbers of `app`'s windows on screen now, from the window server; the app itself is asked nothing.
-    static func onScreen(_ app: pid_t) -> [CGWindowID] {
-        WindowList.read().filter { $0.app == app }.map(\.number)
+    static func numbers(onScreenFor app: pid_t) -> [CGWindowID] {
+        read().filter { $0.app == app }.map(\.number)
+    }
+
+    /// Finds the frontmost snap candidate at the start of the gesture. Accessibility verifies the window afterward.
+    static func target(at point: CGPoint, on screen: CGRect, fullScreen: Bool, in list: [Entry], ownApp: pid_t, cursorLevel: Int) -> Target? {
+        guard screen.contains(point) else { return nil }
+        let windows = list.filter { $0.seen && $0.layer < cursorLevel }
+        let hit = windows.first {
+            $0.frame.contains(point) && !($0.layer != 0 && ($0.app == ownApp || $0.frame == screen))
+        }
+        func tall(_ entry: Entry) -> Bool { entry.frame.height >= screen.height * 0.85 }
+        if fullScreen {
+            let main = windows.first {
+                $0.app != ownApp && $0.layer == 0 && TitleBar.isCandidateWindow(frame: $0.frame, owner: $0.owner)
+                    && tall($0) && $0.frame.intersects(screen) && point.x >= $0.frame.minX && point.x < $0.frame.maxX
+            }
+            guard let main else { return nil }
+            // Some full-screen windows start just below the camera/menu-bar bezel. Others reveal a separate strip.
+            let onBezel = point.y < main.frame.minY && main.frame.minY - screen.minY <= TitleBar.maxDepth
+            if let hit, hit.number != main.number, !TitleBar.ignoredOwners.contains(hit.owner) {
+                guard hit.app == main.app, hit.frame.isTitleStrip(of: main.frame),
+                      TitleBar.isInTopBand(point, of: hit.frame) else { return nil }
+            } else {
+                guard onBezel || TitleBar.isInTopBand(point, of: main.frame) else { return nil }
+                if let hit, hit.number != main.number, point.y - screen.minY > TitleBar.maxDepth { return nil }
+            }
+            return Target(app: main.app, number: main.number, frame: main.frame, fullScreen: true, filled: false)
+        }
+
+        guard let hit, hit.app != ownApp, hit.layer == 0,
+              TitleBar.isCandidateWindow(frame: hit.frame, owner: hit.owner),
+              TitleBar.isInTopBand(point, of: hit.frame) else { return nil }
+        let filled = hit.frame.minX <= screen.minX + 1 && hit.frame.width >= screen.width - 2 && tall(hit)
+        return Target(app: hit.app, number: hit.number, frame: hit.frame, fullScreen: false, filled: filled)
     }
 }

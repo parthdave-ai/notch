@@ -14,6 +14,7 @@ enum Swipe {
     private static var refused = false
     private static var observed = false
     private static var timeouts: [Double] = []
+    private static let replay = DispatchQueue(label: "notch.scroll.replay", qos: .userInteractive)
     // Only the tap's thread touches the swipe state below.
     private static var active = false
     private static var coasting = false
@@ -32,22 +33,17 @@ enum Swipe {
     private static var paused = false
     private static var further: CGFloat = 0
     private static var session = 0
-    private static var window = Target(app: 0, number: 0, frame: .zero, fullScreen: false, filled: false)
-    private static var lastSnap: (app: pid_t, number: CGWindowID, at: CGPoint)?
-    private static var spaceSpot: CGPoint?
+    private static var window: Target?
     private static var holding: Gesture?
     private static var held: [CGEvent] = []
-    private static var waiting: Target?
     private static var asked = 0
     private static var giving: Gesture?
     private static var posted = 0.0
-    private static var postedUpTo: UInt64 = 0
     private static let mark: Int64 = 0x4E6F_7463   // "Notc"
     private static let gestureKind = CGEventField(rawValue: 110)!
     private static let reach = SwipeMath.reach
 
     private enum Gesture { case scroll, pinch }
-    private enum Start { case no, ask(Target) }
 
     static var running: Bool { tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
 
@@ -63,7 +59,7 @@ enum Swipe {
             tap = port
             EventTap.run(port) { loop = $0 }
         }
-        onTap { reset(repost: false) }
+        onTap { reset() }
         EventTap.syncActivity(active: true)
         tap.map { CGEvent.tapEnable(tap: $0, enable: true) }
         installObservers()
@@ -73,7 +69,7 @@ enum Swipe {
 
     static func stop() {
         tap.map { CGEvent.tapEnable(tap: $0, enable: false) }
-        onTap { reset(repost: false) }
+        onTap { reset() }
         Pointer.show(nil, at: .zero)
         EventTap.syncActivity(active: Hyper.running)
     }
@@ -83,20 +79,16 @@ enum Swipe {
         observed = true
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
-            onTap { reset(repost: false) }
-        }
-        ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in
-            let spot = CGEvent(source: nil)?.location
-            onTap { spaceSpot = spot }
+            onTap { reset() }
         }
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in
-            onTap { reset(repost: false) }
+            onTap { reset() }
         }
     }
 
     static func route(_ type: CGEventType, _ event: CGEvent) -> CGEvent? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            reset(repost: false)
+            reset()
             if type == .tapDisabledByTimeout {
                 let now = CACurrentMediaTime()
                 timeouts.removeAll { now - $0 > HyperState.timeoutWindow }
@@ -130,15 +122,11 @@ enum Swipe {
             give()
         }
         if giving == .scroll {
-            let since = CACurrentMediaTime() - posted
-            if since > 0.25 || (phase == EventCodes.scrollBegan && event.timestamp > postedUpTo) || (touch && since > 0.03) {
+            if touch || CACurrentMediaTime() - posted > 0.25 {
                 giving = nil
             } else {
-                if event.timestamp <= postedUpTo { return event }
                 post(event)
-                if glide == EventCodes.glideEnd || ((phase == EventCodes.scrollEnded || phase == EventCodes.scrollCancelled) && glide == EventCodes.glideNone) {
-                    giving = nil
-                }
+                if glide == EventCodes.glideEnd || phase == EventCodes.scrollCancelled { giving = nil }
                 return nil
             }
         }
@@ -147,11 +135,7 @@ enum Swipe {
             coasting = false
             if pinching, CACurrentMediaTime() > pinched + 1 { pinching = false; hide() }
             guard !pinching, holding == nil else { return event }
-            switch begin(event) {
-            case .no: return event
-            case .ask(let target): hold(.scroll, event, for: target)
-            }
-            return nil
+            return begin(.scroll, event)
         }
         if active, phase == EventCodes.scrollChanged {
             last = CACurrentMediaTime()
@@ -173,78 +157,22 @@ enum Swipe {
         return event
     }
 
-    /// Quickly rejects everything outside the top title-bar section of a candidate window (zero delay for normal
-    /// scrolling anywhere in window bodies, menus, the Dock, or small popups) and sends candidates to `Bars`.
-    private static func begin(_ event: CGEvent) -> Start {
-        guard event.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate, .maskShift]),
-              !CGEventSource.buttonState(.combinedSessionState, button: .left),
-              !CGEventSource.buttonState(.combinedSessionState, button: .right) else { return .no }
-        let pointer = event.location
-        var display = CGDirectDisplayID(0), found = UInt32(0)
-        CGGetDisplaysWithPoint(pointer, 1, &display, &found)
-        if found == 0 { display = CGMainDisplayID() }
-        let screen = CGDisplayBounds(display)
-        let list = WindowList.read()
-        let arrow = Int(CGWindowLevelForKey(.cursorWindow))
-        let me = getpid()
-
-        if let spot = spaceSpot, hypot(pointer.x - spot.x, pointer.y - spot.y) > TitleBar.sameSpotRadius { spaceSpot = nil }
-        if let prev = lastSnap, hypot(pointer.x - prev.at.x, pointer.y - prev.at.y) > TitleBar.sameSpotRadius { lastSnap = nil }
-
-        let full = Spaces.fullScreen(on: display)
-        func tall(_ frame: CGRect) -> Bool { frame.height >= screen.height * 0.85 }
-
-        // On a full-screen Space, the camera/menu-bar bezel at y = 0..38 belongs to Window Server while the full-screen
-        // app's window sits directly underneath on `display`: look past system chrome so swiping at the very top edge,
-        // on a revealed title strip, or without moving the pointer after clicking the green button always works.
-        if full {
-            if let hit = list.first(where: { $0.frame.contains(pointer) && $0.seen && $0.layer < arrow && $0.app != me }) {
-                if TitleBar.ignoredOwners.contains(hit.owner) {
-                    guard pointer.y - screen.minY <= TitleBar.maxFullScreenTop else { return .no }
-                } else if hit.layer != 0 {
-                    // Allow a floating full-screen toolbar strip of the full-screen app, reject menus/popovers.
-                    guard pointer.y - hit.frame.minY <= TitleBar.maxFullScreenStripDepth,
-                          list.contains(where: { $0.app == hit.app && $0.layer == 0 && hit.frame.isTitleStrip(of: $0.frame) && tall($0.frame) }) else { return .no }
-                }
-            }
-            guard let mainWin = list.first(where: {
-                $0.seen && $0.layer == 0 && $0.app != me && !TitleBar.ignoredOwners.contains($0.owner)
-                    && $0.frame.intersects(screen) && pointer.x >= $0.frame.minX && pointer.x <= $0.frame.maxX && tall($0.frame)
-            }) else { return .no }
-            let inTopBand = (pointer.y - screen.minY <= TitleBar.maxFullScreenTop)
-                || (pointer.y >= mainWin.frame.minY && pointer.y - mainWin.frame.minY <= TitleBar.maxFullScreenStripDepth)
-            let onSameSpot = spaceSpot != nil || lastSnap?.app == mainWin.app
-            guard inTopBand || onSameSpot else { return .no }
-            return .ask(Target(app: mainWin.app, number: mainWin.number, frame: mainWin.frame, fullScreen: true, filled: false, titleStrip: true))
-        }
-
-        guard let top = list.first(where: {
-            $0.frame.contains(pointer) && $0.seen && $0.layer < arrow && !($0.layer != 0 && ($0.app == me || $0.frame == screen))
-        }) else { return .no }
-        guard top.layer == 0, top.app != me, TitleBar.isCandidateWindow(frame: top.frame, owner: top.owner) else { return .no }
-
-        let isFilled = top.frame.minX <= screen.minX + 1 && top.frame.width >= screen.width - 2 && tall(top.frame)
-        if let prev = lastSnap, prev.app == top.app, prev.number == top.number {
-            return .ask(Target(app: top.app, number: top.number, frame: top.frame, fullScreen: false, filled: isFilled, continued: true))
-        }
-        let depth = pointer.y - top.frame.minY
-        guard depth >= 0, depth <= TitleBar.maxDepth else { return .no }
-        return .ask(Target(app: top.app, number: top.number, frame: top.frame, fullScreen: false, filled: isFilled))
-    }
-
-    private static func hold(_ gesture: Gesture, _ event: CGEvent, for target: Target) {
-        holding = gesture; held = [event.copy() ?? event]; waiting = target
+    /// Holds the start while the window and title bar are checked off the tap thread.
+    private static func begin(_ gesture: Gesture, _ event: CGEvent) -> CGEvent? {
+        guard event.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate, .maskShift]) else { return event }
+        holding = gesture; held = [event.copy() ?? event]
         asked += 1
         let question = asked
-        Bars.ask(at: event.location, for: target) { bar in onTap { answered(question, bar) } }
-        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.25) { onTap { answered(question, false) } }
+        Bars.ask(at: event.location) { target in onTap { answered(question, target) } }
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.25) { onTap { answered(question, nil) } }
+        return nil
     }
 
-    private static func answered(_ question: Int, _ bar: Bool) {
-        guard question == asked, let gesture = holding, let target = waiting, let first = held.first else { return }
-        guard bar else { return give() }
+    private static func answered(_ question: Int, _ target: Target?) {
+        guard question == asked, let gesture = holding, let first = held.first else { return }
+        guard let target else { return give() }
         let rest = held.dropFirst()
-        holding = nil; waiting = nil; held = []
+        holding = nil; held = []
         start(target, at: first, pinch: gesture == .pinch)
         if gesture == .scroll { move(first) }
         for event in rest { _ = gesture == .scroll ? scroll(event) : pinch(event) }
@@ -252,8 +180,7 @@ enum Swipe {
 
     private static func give() {
         guard let gesture = holding else { return }
-        holding = nil; waiting = nil; giving = gesture
-        postedUpTo = 0
+        holding = nil; giving = gesture
         held.forEach(post)
         held = []
     }
@@ -261,14 +188,14 @@ enum Swipe {
     private static func post(_ event: CGEvent) {
         guard let copy = event.copy() else { return }
         copy.setIntegerValueField(.eventSourceUserData, value: mark)
-        copy.post(tap: .cghidEventTap)
         posted = CACurrentMediaTime()
-        postedUpTo = max(postedUpTo, event.timestamp)
+        replay.async { copy.post(tap: .cghidEventTap) }
     }
 
-    private static func reset(repost: Bool = true) {
-        if repost { give() } else { holding = nil; waiting = nil; held = [] }
+    private static func reset() {
+        holding = nil; held = []
         active = false; coasting = false; pinching = false; giving = nil
+        window = nil
         asked += 1
         session += 1
         hide()
@@ -294,19 +221,16 @@ enum Swipe {
             onTap {
                 guard session == current, active || pinching else { return }
                 let idle = CACurrentMediaTime() - (pinching ? pinched : last)
-                if idle >= 2.5 { reset(repost: false) } else { watchStale(current) }
+                if idle >= 2.5 { reset() } else { watchStale(current) }
             }
         }
     }
 
     private static func finish(_ place: Place?, at pointer: CGPoint) {
-        let target = window, lifted = CACurrentMediaTime(), wasShown = shown
+        guard let target = window else { return }
+        window = nil
+        let lifted = CACurrentMediaTime(), wasShown = shown
         shown = false
-        if let place, place != .close, place != .minimize {
-            lastSnap = (target.app, target.number, pointer)
-        } else if place != nil {
-            lastSnap = nil
-        }
         DispatchQueue.main.async {
             if wasShown { Pointer.show(nil, at: .zero) }
             if let place { Windows.send(target, to: place, pointer: pointer, room: Windows.room(at: pointer, fallback: target.frame), lifted: lifted) }
@@ -359,11 +283,9 @@ enum Swipe {
             give()
         }
         if giving == .pinch {
-            let since = CACurrentMediaTime() - posted
-            if since > 0.25 || (phase == .began && event.timestamp > postedUpTo) || (phase == .began && since > 0.03) {
+            if phase == .began || CACurrentMediaTime() - posted > 0.25 {
                 giving = nil
             } else {
-                if event.timestamp <= postedUpTo { return event }
                 post(event)
                 if phase == .ended || phase == .cancelled { giving = nil }
                 return nil
@@ -371,11 +293,7 @@ enum Swipe {
         }
         if phase == .began, !active, holding == nil {
             if pinching { pinching = false; hide() }
-            switch begin(event) {
-            case .no: return event
-            case .ask(let target): hold(.pinch, event, for: target)
-            }
-            return nil
+            return begin(.pinch, event)
         }
         guard pinching else { return event }
         pinched = CACurrentMediaTime()

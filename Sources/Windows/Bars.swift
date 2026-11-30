@@ -4,16 +4,25 @@ import AppKit
 /// application window — never on a sub-window (sheet, dialog, popover, floating panel, child window, or fixed-size
 /// settings/about window) and never inside window content below the top section.
 ///
-/// Queries only the native `AXWindow` object and its traffic-light buttons — never `AXUIElementCopyElementAtPosition` —
-/// so Chromium and Electron apps never wake up heavy DOM accessibility trees or time out on the first swipe, and
-/// full-screen top-bezel or stationary-pointer continuation swipes work every time in ~1 ms.
+/// Looks up the window under the gesture off the event tap, then asks its native `AXWindow` for title-bar geometry.
+/// This avoids waking the content accessibility tree in Chromium and Electron apps.
 enum Bars {
     private static let queue = DispatchQueue(label: "notch.bars", qos: .userInteractive)
     private static let timeout: Float = 0.18
 
-    static func ask(at point: CGPoint, for target: Target, answer: @escaping (Bool) -> Void) {
+    static func ask(at point: CGPoint, answer: @escaping (Target?) -> Void) {
         let deadline = CACurrentMediaTime() + 0.22
-        queue.async { answer(verify(at: point, for: target, by: deadline)) }
+        queue.async {
+            guard CACurrentMediaTime() < deadline,
+                  !CGEventSource.buttonState(.combinedSessionState, button: .left),
+                  !CGEventSource.buttonState(.combinedSessionState, button: .right) else { return answer(nil) }
+            var display = CGDirectDisplayID(0), found = UInt32(0)
+            if CGGetDisplaysWithPoint(point, 1, &display, &found) != .success || found == 0 { display = CGMainDisplayID() }
+            guard let target = WindowList.target(at: point, on: CGDisplayBounds(display), fullScreen: Spaces.fullScreen(on: display),
+                                                 in: WindowList.read(), ownApp: getpid(), cursorLevel: Int(CGWindowLevelForKey(.cursorWindow))),
+                  verify(at: point, for: target, by: deadline) else { return answer(nil) }
+            answer(target)
+        }
     }
 
     private static func verify(at point: CGPoint, for target: Target, by deadline: Double) -> Bool {
@@ -21,7 +30,7 @@ enum Bars {
         let root = AXUIElementCreateApplication(target.app)
         AXUIElementSetMessagingTimeout(root, timeout)
 
-        if target.fullScreen || target.titleStrip {
+        if target.fullScreen {
             return hasFullScreenWindow(in: root, for: target, by: deadline)
         }
 
@@ -57,7 +66,7 @@ enum Bars {
             frame: wf
         )
         guard TitleBar.isEligibleWindow(facts) else { return false }
-        if target.continued { return true }
+        guard TitleBar.isInTopBand(point, of: wf) else { return false }
 
         var buttonFrames: [CGRect] = []
         if let button = closeButton ?? zoomButton ?? minimizeButton ?? fullScreenButton, CACurrentMediaTime() < deadline {
@@ -68,8 +77,7 @@ enum Bars {
         let depth = point.y - wf.minY
         if TitleBar.isInTopSection(depth: depth, chromeHeight: chromeHeight) { return true }
 
-        guard depth >= 0, depth <= TitleBar.maxDepth,
-              let children = window.value(kAXChildrenAttribute) as? [AXUIElement] else { return false }
+        guard let children = window.value(kAXChildrenAttribute) as? [AXUIElement] else { return false }
         for part in children {
             guard CACurrentMediaTime() < deadline else { return false }
             AXUIElementSetMessagingTimeout(part, timeout)

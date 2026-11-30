@@ -142,6 +142,47 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
     #expect(!TitleBar.isInTopSection(depth: 48, chromeHeight: 46, onTopToolbar: true))
 }
 
+@Test func everyDesktopGestureUsesTheWindowsCurrentTopBand() {
+    let screen = across(0, 982)
+    let point = CGPoint(x: 400, y: 319)
+    let before = CGRect(x: 200, y: 300, width: 900, height: 600)
+    let after = CGRect(x: 0, y: 38, width: 756, height: 944)
+    func target(at point: CGPoint, frame: CGRect) -> Target? {
+        let note = WindowList.Entry(layer: 0, app: 10, owner: "Notes", number: 42, frame: frame, seen: true)
+        return WindowList.target(at: point, on: screen, fullScreen: false, in: [note], ownApp: 99, cursorLevel: 100)
+    }
+    #expect(target(at: point, frame: before)?.number == 42)
+    #expect(target(at: point, frame: after) == nil)
+    #expect(target(at: CGPoint(x: 400, y: 84), frame: after)?.number == 42)
+    #expect(target(at: CGPoint(x: 400, y: 85), frame: after) == nil)
+}
+
+@Test func fullScreenGesturesRequireTheTopBandOrARevealedStrip() {
+    let screen = across(0, 982)
+    let bezel = WindowList.Entry(layer: 20, app: 11, owner: "Window Server", number: 11, frame: across(0, 38), seen: true)
+    let note = WindowList.Entry(layer: 0, app: 10, owner: "Notes", number: 42, frame: across(38, 944), seen: true)
+    let strip = WindowList.Entry(layer: 10, app: 10, owner: "Notes", number: 43, frame: across(38, 64), seen: true)
+    let popup = WindowList.Entry(layer: 10, app: 10, owner: "Notes", number: 44,
+                                 frame: CGRect(x: 100, y: 38, width: 400, height: 64), seen: true)
+    func target(y: CGFloat, windows: [WindowList.Entry]) -> Target? {
+        WindowList.target(at: CGPoint(x: 400, y: y), on: screen, fullScreen: true, in: windows, ownApp: 99, cursorLevel: 100)
+    }
+    #expect(target(y: 18, windows: [bezel, note])?.number == 42)
+    #expect(target(y: 60, windows: [strip, note])?.number == 42)
+    #expect(target(y: 88, windows: [strip, note]) == nil)
+    #expect(target(y: 60, windows: [popup, note]) == nil)
+    #expect(target(y: 390, windows: [note]) == nil)
+}
+
+@Test func aScreenWideOverlayDoesNotBlockDesktopTitleBars() {
+    let screen = across(0, 982)
+    let systemOverlay = WindowList.Entry(layer: 20, app: 11, owner: "Window Server", number: 11, frame: screen, seen: true)
+    let note = WindowList.Entry(layer: 0, app: 10, owner: "Notes", number: 42,
+                                frame: CGRect(x: 200, y: 300, width: 900, height: 600), seen: true)
+    let point = CGPoint(x: 400, y: 319)
+    #expect(WindowList.target(at: point, on: screen, fullScreen: false, in: [systemOverlay, note], ownApp: 99, cursorLevel: 100)?.number == 42)
+}
+
 @Test func topToolbarMustBeAnchoredAtTopOfWindow() {
     let window = CGRect(x: 100, y: 100, width: 900, height: 650)
     let topBar = CGRect(x: 100, y: 100, width: 900, height: 44)
