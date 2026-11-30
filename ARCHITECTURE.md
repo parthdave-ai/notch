@@ -158,7 +158,7 @@ in the settings, and which calls are not in Apple's published SDK.
   removed while the hyper key or swiping runs, switches both off and gives Caps Lock back with zero `tccd` IPC spam.
 
 **Windows**
-- `Swipe.swift`: the login-session tap on scrolls and gestures. It buffers the start while `Bars` checks the window
+- `Swipe.swift`: the tap on scrolls and gestures. It buffers the start while `Bars` checks the window
   and replays rejected gestures on a separate queue.
 - `Windows.swift`: moves, minimises, closes and full-screens other apps' standard windows through Accessibility.
 - `Place.swift`: where a swipe can send a window: a rectangle of the screen, and a colour for the picture.
