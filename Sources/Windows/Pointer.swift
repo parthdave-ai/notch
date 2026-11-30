@@ -17,6 +17,61 @@ enum Pointer {
     }()
     private static var cursorHidden = false   // the real pointer is hidden right now
 
+    // Reuse a single narrow panel. Core Animation grows and fades the line without per-frame app work.
+    private static let seamLine: CALayer = {
+        let line = CALayer()
+        line.backgroundColor = .white
+        line.opacity = 0
+        return line
+    }()
+    private static let seamPanel: NSPanel = {
+        let panel = PreviewPanel(floating: CGRect(x: 0, y: 0, width: 1, height: 1), level: .floating)
+        panel.ignoresMouseEvents = true
+        panel.animationBehavior = .none
+        let view = NSView(frame: panel.contentView?.bounds ?? .zero)
+        view.wantsLayer = true
+        view.layer?.addSublayer(seamLine)
+        panel.contentView = view
+        return panel
+    }()
+    private static let seamAnimation: CAAnimationGroup = {
+        let grow = CABasicAnimation(keyPath: "transform.scale.y")
+        grow.fromValue = 0.02
+        grow.toValue = 1
+        grow.duration = 0.045
+        grow.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = [1, 1, 0]
+        fade.keyTimes = [0, 0.5, 1]
+        fade.duration = 0.09
+        let group = CAAnimationGroup()
+        group.animations = [grow, fade]
+        group.duration = fade.duration
+        return group
+    }()
+    private static var seamTurn = 0
+
+    /// Marks the shared edge after a half-screen placement. Called on the main thread with the desktop's Quartz bounds.
+    static func showSeam(in room: CGRect) {
+        guard Swipe.running, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              !room.isEmpty, let main = NSScreen.screens.first else { return }
+        let frame = CGRect(x: room.midX.rounded(), y: main.frame.maxY - room.maxY, width: 1, height: room.height)
+        seamPanel.setFrame(frame, display: false)
+        seamTurn += 1
+        let turn = seamTurn
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        seamLine.frame = CGRect(x: 0, y: 0, width: 1 / seamPanel.backingScaleFactor, height: frame.height)
+        CATransaction.setCompletionBlock {
+            DispatchQueue.main.async {
+                if turn == seamTurn { seamPanel.orderOut(nil) }
+            }
+        }
+        seamPanel.orderFrontRegardless()
+        seamLine.add(seamAnimation, forKey: "snap")
+        CATransaction.commit()
+    }
+
     /// `state` nil removes the picture; `.some(nil)` shows it with nothing lit; `.some(place)` lights that place.
     /// `pointer` (measured from the top left of the main screen) is where to put it; nil leaves it where it is.
     static func show(_ state: Place??, at pointer: CGPoint?) {
