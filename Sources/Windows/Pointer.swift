@@ -7,14 +7,12 @@ enum Pointer {
         override var canBecomeMain: Bool { false }
     }
 
-    private static let size = CGSize(width: 40, height: 28)
+    private static let size = CGSize(width: 64, height: 64)
     private static let panel: NSPanel = {
         let panel = PreviewPanel(floating: CGRect(origin: .zero, size: size), level: NSWindow.Level(NSWindow.Level.screenSaver.rawValue + 3))
         panel.ignoresMouseEvents = true
         panel.animationBehavior = .none
-        let tile = PointerTile(frame: CGRect(origin: .zero, size: size))
-        tile.wantsLayer = true
-        panel.contentView = tile
+        panel.contentView = SwipePreview(frame: CGRect(origin: .zero, size: size))
         return panel
     }()
     private static var cursorHidden = false   // the real pointer is hidden right now
@@ -114,23 +112,31 @@ enum Pointer {
         previewTurn += 1
         guard let state, Swipe.running else {
             restoreCursor()
+            (panel.contentView as? SwipePreview)?.endLift()
             panel.orderOut(nil)
             return
         }
         let entering = !cursorHidden
-        guard let tile = panel.contentView as? PointerTile, let layer = tile.layer else { return }
-        layer.removeAnimation(forKey: "badge")
+        guard let preview = panel.contentView as? SwipePreview, let layer = preview.layer else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer.opacity = 1
-        tile.place = state
+        if entering {
+            layer.removeAnimation(forKey: "badge")
+            layer.opacity = 1
+        }
+        preview.tile.place = state
         if let pointer, let main = NSScreen.screens.first {
-            panel.setFrameOrigin(CGPoint(x: pointer.x - size.width / 2, y: main.frame.maxY - pointer.y - size.height / 2))
+            let point = CGPoint(x: pointer.x, y: main.frame.maxY - pointer.y)
+            let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? main
+            let origin = CGPoint(x: min(max(point.x - size.width / 2, screen.frame.minX), screen.frame.maxX - size.width),
+                                 y: min(max(point.y - size.height / 2, screen.frame.minY), screen.frame.maxY - size.height))
+            panel.setFrameOrigin(origin)
+            preview.position(at: CGPoint(x: point.x - origin.x, y: point.y - origin.y), scale: panel.backingScaleFactor)
         }
         panel.orderFrontRegardless()
         if entering {
             if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                layer.add(badgeMotion(from: 0.8, to: 1, appearing: true), forKey: "badge")
+                preview.lift()
             }
             background
             CGDisplayHideCursor(CGMainDisplayID())
@@ -142,7 +148,8 @@ enum Pointer {
     /// Hand back the cursor immediately. Actions that leave the desktop finish their colored badge at the swipe origin.
     static func finish(_ place: Place?) {
         guard cursorHidden, Swipe.running, let place, place == .minimize || place.whole,
-              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = panel.contentView?.layer else {
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let preview = panel.contentView as? SwipePreview, let layer = preview.layer else {
             return show(nil, at: nil)
         }
         restoreCursor()
@@ -150,11 +157,16 @@ enum Pointer {
         let turn = previewTurn
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        preview.endLift()
         layer.opacity = 0
         CATransaction.setCompletionBlock {
             DispatchQueue.main.async { if turn == previewTurn { panel.orderOut(nil) } }
         }
-        layer.add(badgeMotion(from: 1, to: place == .full ? 1.08 : 0.72, appearing: false), forKey: "badge")
+        let endScale: CGFloat = place == .full ? 1.08 : 0.72
+        let shrink = CABasicAnimation(keyPath: "transform.scale")
+        shrink.fromValue = 1
+        shrink.toValue = endScale
+        layer.add(motion(shrink, opacity: (1, 0), duration: 0.10), forKey: "badge")
         CATransaction.commit()
     }
 
@@ -162,16 +174,15 @@ enum Pointer {
         if cursorHidden { CGDisplayShowCursor(CGMainDisplayID()); cursorHidden = false }
     }
 
-    private static func badgeMotion(from: CGFloat, to: CGFloat, appearing: Bool) -> CAAnimationGroup {
-        let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = from
-        scale.toValue = to
+    private static func motion(_ movement: CABasicAnimation, opacity: (Float, Float), duration: CFTimeInterval) -> CAAnimationGroup {
+        movement.duration = duration
         let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = appearing ? 0.3 : 1
-        fade.toValue = appearing ? 1 : 0
+        fade.fromValue = opacity.0
+        fade.toValue = opacity.1
+        fade.duration = duration
         let group = CAAnimationGroup()
-        group.animations = [scale, fade]
-        group.duration = 0.10
+        group.animations = [movement, fade]
+        group.duration = duration
         group.timingFunction = CAMediaTimingFunction(name: .easeOut)
         return group
     }
@@ -184,6 +195,111 @@ enum Pointer {
         let id = connection()
         _ = setter(id, id, "SetsCursorInBackground" as CFString, kCFBooleanTrue)
     }()
+
+    /// The arrow, tile and four bracket strokes share one mouse-through panel for the entire gesture.
+    private final class SwipePreview: NSView {
+        let tile = PointerTile(frame: CGRect(x: 0, y: 0, width: 40, height: 28))
+        private let arrow = CAShapeLayer()
+        private let brackets = [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 0),
+                                CGPoint(x: 0, y: 1), CGPoint(x: 1, y: 1)].map { corner in
+            let layer = CAShapeLayer()
+            let tip = CGPoint(x: 1 + corner.x * 6, y: 1 + corner.y * 6)
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: 8 - tip.x, y: tip.y))
+            path.addLine(to: tip)
+            path.addLine(to: CGPoint(x: tip.x, y: 8 - tip.y))
+            layer.bounds = CGRect(x: 0, y: 0, width: 8, height: 8)
+            layer.anchorPoint = CGPoint(x: tip.x / 8, y: tip.y / 8)
+            layer.path = path
+            layer.fillColor = nil
+            layer.strokeColor = NSColor.white.cgColor
+            layer.lineWidth = 1.5
+            layer.lineJoin = .round
+            layer.zPosition = 1
+            return (corner, layer)
+        }
+        private var tip = CGPoint.zero
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            tile.wantsLayer = true
+            addSubview(tile)
+            for (_, bracket) in brackets { layer?.addSublayer(bracket) }
+            arrow.opacity = 0
+            arrow.zPosition = 2
+            layer?.addSublayer(arrow)
+        }
+        required init?(coder: NSCoder) { nil }
+
+        func position(at point: CGPoint, scale: CGFloat) {
+            tip = point
+            let size = tile.frame.size
+            let x = min(max(point.x - size.width / 2, 0), bounds.width - size.width)
+            let above = point.y + 1
+            let y = above + size.height <= bounds.height ? above : max(0, point.y - size.height - 1)
+            tile.setFrameOrigin(CGPoint(x: x, y: y))
+            let bezel = tile.frame.insetBy(dx: 2, dy: 2)
+            for (corner, bracket) in brackets {
+                bracket.position = CGPoint(x: bezel.minX + corner.x * bezel.width, y: bezel.minY + corner.y * bezel.height)
+                bracket.contentsScale = scale
+            }
+            arrow.position = point
+            if arrow.bounds.isEmpty || arrow.contentsScale != scale {
+                configureArrow(scale: scale)
+            }
+        }
+
+        private func configureArrow(scale: CGFloat) {
+            arrow.contentsScale = scale
+            let cursor = NSCursor.arrow
+            let image = cursor.image
+            if image.size.width > 0, image.size.height > 0, let contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                arrow.bounds = CGRect(origin: .zero, size: image.size)
+                arrow.anchorPoint = CGPoint(x: cursor.hotSpot.x / image.size.width, y: 1 - cursor.hotSpot.y / image.size.height)
+                arrow.path = nil
+                arrow.contents = contents
+            } else {
+                // Some system cursors expose no bitmap. Keep the transition anchored to the same tip.
+                let path = CGMutablePath()
+                path.addLines(between: [CGPoint(x: 1, y: 19), CGPoint(x: 1, y: 4), CGPoint(x: 5, y: 8),
+                                         CGPoint(x: 8, y: 1), CGPoint(x: 11, y: 2), CGPoint(x: 8, y: 9), CGPoint(x: 14, y: 9)])
+                path.closeSubpath()
+                arrow.bounds = CGRect(x: 0, y: 0, width: 15, height: 20)
+                arrow.anchorPoint = CGPoint(x: 1.0 / 15, y: 19.0 / 20)
+                arrow.contents = nil
+                arrow.path = path
+                arrow.fillColor = NSColor.black.cgColor
+                arrow.strokeColor = NSColor.white.cgColor
+                arrow.lineJoin = .round
+            }
+        }
+
+        func lift() {
+            let duration = 0.19
+            let rise = CABasicAnimation(keyPath: "transform")
+            let offset = CATransform3DMakeTranslation(tip.x - tile.frame.midX, tip.y - tile.frame.midY, 0)
+            rise.fromValue = CATransform3DScale(offset, 0.68, 0.68, 1)
+            rise.toValue = CATransform3DIdentity
+            tile.layer?.add(motion(rise, opacity: (0, 1), duration: duration), forKey: "lift")
+            for (_, bracket) in brackets {
+                let spread = CABasicAnimation(keyPath: "position")
+                spread.fromValue = tip
+                spread.toValue = bracket.position
+                bracket.add(motion(spread, opacity: (0, 1), duration: duration), forKey: "lift")
+            }
+            let recede = CABasicAnimation(keyPath: "transform.scale")
+            recede.fromValue = 1
+            recede.toValue = 0.72
+            arrow.add(motion(recede, opacity: (1, 0), duration: duration * 0.62), forKey: "lift")
+        }
+
+        func endLift() {
+            tile.layer?.removeAnimation(forKey: "lift")
+            arrow.removeAnimation(forKey: "lift")
+            for (_, bracket) in brackets { bracket.removeAnimation(forKey: "lift") }
+        }
+    }
 
     private final class PointerTile: NSView {
         var place: Place? { didSet { needsDisplay = true } }
