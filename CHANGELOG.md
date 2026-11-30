@@ -3,6 +3,11 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.7 - 2026-11-29
+
+### Fixed
+- After entering native full screen with the green button or a title-bar swipe, a quick sideways swipe at the same spot requests a half-screen placement as soon as the window can leave its Space.
+
 ## 0.10.6 - 2026-11-29
 
 ### Fixed
