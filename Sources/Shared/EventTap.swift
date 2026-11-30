@@ -2,18 +2,17 @@ import CoreGraphics
 import Foundation
 
 /// A tap on input events where they come into the system, before any app or shortcut sees them, and the thread it
-/// runs on. Every such event in every app passes through a tap, so each tap has a thread of its own that never waits
-/// for anything else. Hyper's tap (keys) and Swipe's (scrolls and gestures) are both made and run here. The
-/// Watchdog's test tap is made here too, and never run.
+/// runs on. Each tap has a thread of its own. Hyper taps keyboard events at HID entry, and Swipe taps scrolls
+/// and gestures in the login session.
 /// macOS makes a tap only for an app with the Accessibility permission.
 enum EventTap {
     private static var activity: NSObjectProtocol?   // keeps App Nap from throttling active HID event taps; main thread only
 
     /// A new tap on `events` that hands each one to `callback`, which returns the event to pass on, or nil to swallow
-    /// it. Created switched off so no event can stall before its run loop is installed (or on a test tap).
+    /// it. Created switched off so no event can stall before its run loop is installed.
     /// Nil if macOS refused to make it.
-    static func make(_ events: CGEventMask, callback: CGEventTapCallBack) -> CFMachPort? {
-        guard let port = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: events, callback: callback, userInfo: nil) else { return nil }
+    static func make(_ events: CGEventMask, at location: CGEventTapLocation = .cghidEventTap, callback: CGEventTapCallBack) -> CFMachPort? {
+        guard let port = CGEvent.tapCreate(tap: location, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: events, callback: callback, userInfo: nil) else { return nil }
         CGEvent.tapEnable(tap: port, enable: false)
         return port
     }
