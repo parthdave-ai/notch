@@ -13,6 +13,7 @@ let logic = [
     "Capture/TextLayout.swift",
     "Windows/Layout.swift",
     "Windows/Place.swift",
+    "Windows/WindowList.swift",
     "Shared/Prefs.swift",
     "Shared/EventCodes.swift",
     "Style/Sounds.swift",   // only the wave is tested: nothing is played

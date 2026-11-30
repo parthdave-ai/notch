@@ -158,7 +158,8 @@ in the settings, and which calls are not in Apple's published SDK.
   removed while the hyper key or swiping runs, switches both off and gives Caps Lock back with zero `tccd` IPC spam.
 
 **Windows**
-- `Swipe.swift`: the tap on scrolls and gestures: swipes and pinches on title bars, decided on the tap's thread.
+- `Swipe.swift`: the login-session tap on scrolls and gestures. It buffers the start while `Bars` checks the window
+  and replays rejected gestures on a separate queue.
 - `Windows.swift`: moves, minimises, closes and full-screens other apps' standard windows through Accessibility.
 - `Place.swift`: where a swipe can send a window: a rectangle of the screen, and a colour for the picture.
 - `Layout.swift`: whether a window is the title strip of a full-screen window, `TitleBar` rules restricting swipes
@@ -211,8 +212,8 @@ in the settings, and which calls are not in Apple's published SDK.
   `Compress.run` → `Shrink.working` → `Meter` on the notch → `Shrink.done` → `Shrunk`, until SHOW IN FINDER is pressed,
   the pointer has been and gone, or 30 seconds pass. STOP: `Shrink.stop` cancels the task and removes the unfinished
   copy. Several files, a sound file or a link go to TRANSCRIBE as before.
-- **SWIPE:** the tap's thread → `Swipe.route` → `begin` (`WindowList.read`, `Spaces.fullScreen`) → at once, or
-  after `Bars.ask` → `move` → `Knock.knock` and `Pointer.show` → fingers lift → `Windows.send`.
+- **SWIPE:** `Swipe.route` on the tap's thread → `Bars.ask` on a worker queue for display, window and Accessibility
+  checks → `move` → `Knock.knock` and `Pointer.show` → fingers lift → `Windows.send`.
 - **The hyper key:** its tap's thread → `Hyper.route`: while F18 (Caps Lock) is held, every other key gets ⌃⌥⇧⌘.
 - **The watchdog:** while the hyper key or swiping runs, `Watchdog` listens to macOS's Accessibility notification and
   checks `AXIsProcessTrusted()`. If permission is removed, it calls `Hyper.stop` and `Swipe.stop`. Their switches stay
