@@ -3,6 +3,12 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.10 - 2026-11-30
+
+### Changed
+- When a title-bar swipe starts, the arrow fades and four corner brackets open from its tip around a miniature layout in 190 ms. The selection tracks your fingers, and releasing early snaps immediately.
+- Halves, quarters, fill and native full screen now mark their actual window corners for 120 ms. Minimise and close animate at the pointer. Reduce Motion keeps the preview static.
+
 ## 0.10.9 - 2026-11-29
 
 ### Changed

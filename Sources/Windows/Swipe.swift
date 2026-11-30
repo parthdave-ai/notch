@@ -274,7 +274,7 @@ enum Swipe {
         if place == .full { Bars.remember(target, at: anchor, since: lifted) }
         shown = false
         DispatchQueue.main.async {
-            if wasShown { Pointer.show(nil, at: .zero) }
+            if wasShown { Pointer.finish(place) }
             if let place { Windows.send(target, to: place, pointer: pointer, room: Windows.room(at: pointer, fallback: target.frame), lifted: lifted) }
         }
     }

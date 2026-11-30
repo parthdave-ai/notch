@@ -198,7 +198,7 @@ enum Windows {
         }
         // Fresh out of full screen, macOS may still put the window back where it was before as the Space transition
         // finishes: verify at 0.3 s and 0.65 s with a fresh Desktop `visibleFrame` and re-apply placement if moved.
-        guard let placed = place(job, showSeam: job.place == .left || job.place == .right), fresh else { return }
+        guard let placed = place(job, showLanding: true), fresh else { return }
         for delay in [0.3, 0.65] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                 let latestRoom = Windows.room(at: job.pointer, fallback: job.target.frame)
@@ -279,7 +279,12 @@ enum Windows {
         let away = job.window.frame
         let asked = job.window.set("AXFullScreen", kCFBooleanTrue)
         guard asked == .success || asked == .cannotComplete else { return tell("NO FULL SCREEN", "a window would not go full screen", code: asked) }
-        settle(job, (CACurrentMediaTime(), true, away)) { _, done in if !done { tell("NO FULL SCREEN", "a window did not reach full screen in time") } }
+        settle(job, (CACurrentMediaTime(), true, away)) { settled, done in
+            guard done else { return tell("NO FULL SCREEN", "a window did not reach full screen in time") }
+            if let frame = settled.window.frame {
+                DispatchQueue.main.async { Pointer.land(in: frame, color: Place.full.color) }
+            }
+        }
     }
 
     /// Down into the Dock. Done when the window says it is minimised; said under the notch only if it never is.
@@ -334,7 +339,7 @@ enum Windows {
     /// Puts the window in its place exactly: each edge on a whole point and shared with the place next to it, the
     /// fewest changes sent (none when it is there already), read back and put right. Returns where it ended.
     @discardableResult
-    private static func place(_ job: Job, showSeam: Bool = false) -> CGRect? {
+    private static func place(_ job: Job, showLanding: Bool = false) -> CGRect? {
         let window = job.window, room = job.room, unit = job.place.unit
         func x(_ part: CGFloat) -> CGFloat { (room.minX + part * room.width).rounded() }
         func y(_ part: CGFloat) -> CGFloat { (room.minY + part * room.height).rounded() }
@@ -342,7 +347,10 @@ enum Windows {
         guard room.width > 0, let was = window.frame else { tell("WILL NOT MOVE", "a window did not say where it is, or there was no screen"); return nil }
         // Within a point is there: Chrome and Claude keep an odd height a point short (1070 for 1071), and asking them
         // again only makes them lay out their page for nothing.
-        if near(was, want, within: 1) { return was }
+        if near(was, want, within: 1) {
+            if showLanding { DispatchQueue.main.async { Pointer.land(in: was) } }
+            return was
+        }
         // Some apps resize wrongly, or animate, while "enhanced user interface" (set by assistive apps) is on:
         // off for the move, and back as it was afterwards, whatever happens.
         let enhanced = job.app.bool("AXEnhancedUserInterface") == true
@@ -397,8 +405,10 @@ enum Windows {
             if let last = window.frame { currentFrame = last }
         }
         if !near(currentFrame.origin, at, within: 1) { tell("WILL NOT MOVE", "a window would not move", code: answer) }
-        if showSeam, near(currentFrame, want, within: 1) {
-            DispatchQueue.main.async { Pointer.showSeam(in: room) }
+        if showLanding, near(currentFrame.origin, at, within: 1),
+           near(currentFrame, want, within: 1) || !near(currentFrame, was, within: 1) {
+            let landed = currentFrame
+            DispatchQueue.main.async { Pointer.land(in: landed) }
         }
         return currentFrame
     }
