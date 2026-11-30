@@ -1,92 +1,179 @@
 import AppKit
 
-/// The small picture of the screen that stands in for the pointer during a swipe: a black tile with a
-/// white edge, and the part of the screen the window will take in solid white.
+/// The miniature layout at the pointer during a swipe and the corner marks at its destination.
 enum Pointer {
     private final class PreviewPanel: NSPanel {
         override var canBecomeKey: Bool { false }
         override var canBecomeMain: Bool { false }
     }
 
-    private static let size = CGSize(width: 26, height: 17)
+    private static let size = CGSize(width: 40, height: 28)
     private static let panel: NSPanel = {
         let panel = PreviewPanel(floating: CGRect(origin: .zero, size: size), level: NSWindow.Level(NSWindow.Level.screenSaver.rawValue + 3))
         panel.ignoresMouseEvents = true
-        panel.contentView = PointerTile(frame: CGRect(origin: .zero, size: size))
+        panel.animationBehavior = .none
+        let tile = PointerTile(frame: CGRect(origin: .zero, size: size))
+        tile.wantsLayer = true
+        panel.contentView = tile
         return panel
     }()
     private static var cursorHidden = false   // the real pointer is hidden right now
 
-    // Reuse a single narrow panel. Core Animation grows and fades the line without per-frame app work.
-    private static let seamLine: CALayer = {
-        let line = CALayer()
-        line.backgroundColor = .white
-        line.opacity = 0
-        return line
-    }()
-    private static let seamPanel: NSPanel = {
-        let panel = PreviewPanel(floating: CGRect(x: 0, y: 0, width: 1, height: 1), level: .floating)
-        panel.ignoresMouseEvents = true
-        panel.animationBehavior = .none
-        let view = NSView(frame: panel.contentView?.bounds ?? .zero)
-        view.wantsLayer = true
-        view.layer?.addSublayer(seamLine)
-        panel.contentView = view
-        return panel
-    }()
-    private static let seamAnimation: CAAnimationGroup = {
-        let grow = CABasicAnimation(keyPath: "transform.scale.y")
-        grow.fromValue = 0.02
-        grow.toValue = 1
-        grow.duration = 0.045
-        grow.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = [1, 1, 0]
-        fade.keyTimes = [0, 0.5, 1]
-        fade.duration = 0.09
-        let group = CAAnimationGroup()
-        group.animations = [grow, fade]
-        group.duration = fade.duration
-        return group
-    }()
-    private static var seamTurn = 0
+    // Each corner gets a tiny reusable surface, even when a window fills an entire Retina display.
+    private static let corners = [CGPoint(x: 1, y: 1), CGPoint(x: -1, y: 1),
+                                  CGPoint(x: 1, y: -1), CGPoint(x: -1, y: -1)].map(Corner.init)
+    private static var landingTurn = 0, previewTurn = 0
 
-    /// Marks the shared edge after a half-screen placement. Called on the main thread with the desktop's Quartz bounds.
-    static func showSeam(in room: CGRect) {
+    /// Shows the four brackets inside an actual, verified window frame in Quartz coordinates.
+    static func land(in window: CGRect, color: NSColor = .white) {
         guard Swipe.running, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-              !room.isEmpty, let main = NSScreen.screens.first else { return }
-        let frame = CGRect(x: room.midX.rounded(), y: main.frame.maxY - room.maxY, width: 1, height: room.height)
-        seamPanel.setFrame(frame, display: false)
-        seamTurn += 1
-        let turn = seamTurn
+              window.width >= Corner.side * 2, window.height >= Corner.side * 2,
+              let main = NSScreen.screens.first else { return }
+        let frame = CGRect(x: window.minX, y: main.frame.maxY - window.maxY, width: window.width, height: window.height)
+        landingTurn += 1
+        let turn = landingTurn
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        seamLine.frame = CGRect(x: 0, y: 0, width: 1 / seamPanel.backingScaleFactor, height: frame.height)
         CATransaction.setCompletionBlock {
             DispatchQueue.main.async {
-                if turn == seamTurn { seamPanel.orderOut(nil) }
+                if turn == landingTurn { corners.forEach { $0.panel.orderOut(nil) } }
             }
         }
-        seamPanel.orderFrontRegardless()
-        seamLine.add(seamAnimation, forKey: "snap")
+        for corner in corners { corner.show(in: frame, color: color) }
         CATransaction.commit()
+    }
+
+    private final class Corner {
+        static let side: CGFloat = 26
+        let panel: PreviewPanel
+        private let interior: CGPoint
+        private let mark = CALayer()
+        private let stroke = CAShapeLayer()
+        private let animation: CAAnimationGroup
+
+        init(_ interior: CGPoint) {
+            self.interior = interior
+            let bounds = CGRect(x: 0, y: 0, width: Self.side, height: Self.side)
+            panel = PreviewPanel(floating: bounds, level: .floating)
+            panel.ignoresMouseEvents = true
+            panel.animationBehavior = .none
+            let view = NSView(frame: bounds)
+            view.wantsLayer = true
+            panel.contentView = view
+
+            let tip = CGPoint(x: interior.x > 0 ? 6 : Self.side - 6, y: interior.y > 0 ? 6 : Self.side - 6)
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: tip.x + 14 * interior.x, y: tip.y))
+            path.addLine(to: tip)
+            path.addLine(to: CGPoint(x: tip.x, y: tip.y + 14 * interior.y))
+            mark.frame = bounds
+            mark.opacity = 0
+            // A dark keyline keeps a white bracket visible against light window content.
+            let ink = CAShapeLayer()
+            ink.frame = bounds
+            ink.path = path
+            ink.fillColor = nil
+            ink.strokeColor = NSColor.black.withAlphaComponent(0.75).cgColor
+            ink.lineWidth = 3.5
+            stroke.frame = bounds
+            stroke.path = path
+            stroke.fillColor = nil
+            stroke.lineWidth = 1.5
+            mark.addSublayer(ink)
+            mark.addSublayer(stroke)
+            view.layer?.addSublayer(mark)
+
+            let slide = CABasicAnimation(keyPath: "transform")
+            slide.fromValue = CATransform3DMakeTranslation(-4 * interior.x, -4 * interior.y, 0)
+            slide.toValue = CATransform3DIdentity
+            slide.duration = 0.075
+            slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = [1, 1, 0]
+            fade.keyTimes = [0, 0.45, 1]
+            fade.duration = 0.12
+            animation = CAAnimationGroup()
+            animation.animations = [slide, fade]
+            animation.duration = fade.duration
+        }
+
+        func show(in frame: CGRect, color: NSColor) {
+            let x = interior.x > 0 ? frame.minX : frame.maxX - Self.side
+            let y = interior.y > 0 ? frame.minY : frame.maxY - Self.side
+            panel.setFrameOrigin(CGPoint(x: x, y: y))
+            stroke.strokeColor = color.cgColor
+            for layer in mark.sublayers ?? [] { layer.contentsScale = panel.backingScaleFactor }
+            panel.orderFrontRegardless()
+            mark.add(animation, forKey: "landing")
+        }
     }
 
     /// `state` nil removes the picture; `.some(nil)` shows it with nothing lit; `.some(place)` lights that place.
     /// `pointer` (measured from the top left of the main screen) is where to put it; nil leaves it where it is.
     static func show(_ state: Place??, at pointer: CGPoint?) {
-        guard let state, Swipe.running else {   // switched off in the meantime: nothing new goes up
+        previewTurn += 1
+        guard let state, Swipe.running else {
+            restoreCursor()
             panel.orderOut(nil)
-            if cursorHidden { CGDisplayShowCursor(CGMainDisplayID()); cursorHidden = false }
             return
         }
-        (panel.contentView as? PointerTile)?.place = state
-        // AppKit measures from the bottom of the main screen. With no screen at all, the picture stays where it is.
+        let entering = !cursorHidden
+        guard let tile = panel.contentView as? PointerTile, let layer = tile.layer else { return }
+        layer.removeAnimation(forKey: "badge")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.opacity = 1
+        tile.place = state
         if let pointer, let main = NSScreen.screens.first {
-            panel.setFrameOrigin(CGPoint(x: pointer.x - size.width / 2, y: main.frame.height - pointer.y - size.height / 2))
+            panel.setFrameOrigin(CGPoint(x: pointer.x - size.width / 2, y: main.frame.maxY - pointer.y - size.height / 2))
         }
         panel.orderFrontRegardless()
-        if !cursorHidden { background; CGDisplayHideCursor(CGMainDisplayID()); cursorHidden = true }
+        if entering {
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                layer.add(badgeMotion(from: 0.8, to: 1, appearing: true), forKey: "badge")
+            }
+            background
+            CGDisplayHideCursor(CGMainDisplayID())
+            cursorHidden = true
+        }
+        CATransaction.commit()
+    }
+
+    /// Hand back the cursor immediately. Actions that leave the desktop finish their colored badge at the swipe origin.
+    static func finish(_ place: Place?) {
+        guard cursorHidden, Swipe.running, let place, place == .minimize || place.whole,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = panel.contentView?.layer else {
+            return show(nil, at: nil)
+        }
+        restoreCursor()
+        previewTurn += 1
+        let turn = previewTurn
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.opacity = 0
+        CATransaction.setCompletionBlock {
+            DispatchQueue.main.async { if turn == previewTurn { panel.orderOut(nil) } }
+        }
+        layer.add(badgeMotion(from: 1, to: place == .full ? 1.08 : 0.72, appearing: false), forKey: "badge")
+        CATransaction.commit()
+    }
+
+    private static func restoreCursor() {
+        if cursorHidden { CGDisplayShowCursor(CGMainDisplayID()); cursorHidden = false }
+    }
+
+    private static func badgeMotion(from: CGFloat, to: CGFloat, appearing: Bool) -> CAAnimationGroup {
+        let scale = CABasicAnimation(keyPath: "transform.scale")
+        scale.fromValue = from
+        scale.toValue = to
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = appearing ? 0.3 : 1
+        fade.toValue = appearing ? 1 : 0
+        let group = CAAnimationGroup()
+        group.animations = [scale, fade]
+        group.duration = 0.10
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        return group
     }
 
     /// macOS only lets the app in front hide the pointer. This asks the window server to let Notch do it
@@ -102,17 +189,54 @@ enum Pointer {
         var place: Place? { didSet { needsDisplay = true } }
         override var isFlipped: Bool { true }   // measured from the top left, like `Place.unit`
 
-        override func draw(_: NSRect) {
-            NSColor.black.setFill()
-            bounds.fill()
-            NSColor.white.setFill()
-            bounds.frame(withWidth: 1.5)
+        override func draw(_ dirtyRect: NSRect) {
+            NSColor.clear.setFill()
+            dirtyRect.fill(using: .copy)
+            let bezel = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 5, yRadius: 5)
+            NSColor(white: 0.065, alpha: 0.97).setFill()
+            bezel.fill()
+            NSColor(white: 0.68, alpha: 1).setStroke()
+            bezel.lineWidth = 1
+            bezel.stroke()
+
+            let screen = bounds.insetBy(dx: 6, dy: 6)
+            if place == nil || (place != .minimize && place?.whole == false) {
+                let grid = NSBezierPath()
+                grid.move(to: CGPoint(x: screen.midX, y: screen.minY))
+                grid.line(to: CGPoint(x: screen.midX, y: screen.maxY))
+                grid.move(to: CGPoint(x: screen.minX, y: screen.midY))
+                grid.line(to: CGPoint(x: screen.maxX, y: screen.midY))
+                NSColor.darkGray.setStroke()
+                grid.lineWidth = 0.75
+                grid.stroke()
+            }
             guard let place else { return }
-            place.color.setFill()
-            if place.whole { return bounds.fill() }
-            let unit = place.unit, inside = bounds.insetBy(dx: 1.5, dy: 1.5)
-            backingAlignedRect(CGRect(x: inside.minX + unit.minX * inside.width, y: inside.minY + unit.minY * inside.height,
-                                      width: unit.width * inside.width, height: unit.height * inside.height), options: .alignAllEdgesNearest).fill()
+            let unit = place.unit
+            let target = CGRect(x: screen.minX + unit.minX * screen.width, y: screen.minY + unit.minY * screen.height,
+                                width: unit.width * screen.width, height: unit.height * screen.height)
+            let color = place.color
+            color.withAlphaComponent(0.24).setFill()
+            NSBezierPath(roundedRect: target, xRadius: 1.5, yRadius: 1.5).fill()
+            let glyph = NSBezierPath()
+            if place == .close {
+                let x = target.midX, y = target.midY
+                glyph.move(to: CGPoint(x: x - 3.5, y: y - 3.5)); glyph.line(to: CGPoint(x: x + 3.5, y: y + 3.5))
+                glyph.move(to: CGPoint(x: x + 3.5, y: y - 3.5)); glyph.line(to: CGPoint(x: x - 3.5, y: y + 3.5))
+            } else if place == .minimize {
+                glyph.move(to: CGPoint(x: target.minX, y: target.midY)); glyph.line(to: CGPoint(x: target.maxX, y: target.midY))
+            } else {
+                let leg = min(4, target.height / 3)
+                for x in [target.minX, target.maxX] {
+                    for y in [target.minY, target.maxY] {
+                        glyph.move(to: CGPoint(x: x + (x == target.minX ? leg : -leg), y: y))
+                        glyph.line(to: CGPoint(x: x, y: y))
+                        glyph.line(to: CGPoint(x: x, y: y + (y == target.minY ? leg : -leg)))
+                    }
+                }
+            }
+            color.setStroke()
+            glyph.lineWidth = 1.5
+            glyph.stroke()
         }
     }
 }
