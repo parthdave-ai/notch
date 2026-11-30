@@ -46,24 +46,43 @@ enum Windows {
     static func send(_ target: Target, to place: Place, pointer: CGPoint = .zero, room: CGRect, lifted: Double) {
         queue.async {
             count += 1
+            let turn = count
+            if target.followingEntry { newest[target.number] = turn }
             let app = AXUIElementCreateApplication(target.app)
             AXUIElementSetMessagingTimeout(app, limit)
-            var list: CFTypeRef?
-            let asked = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &list)
-            let windows = (asked == .success ? (list as? [AXUIElement]) : nil) ?? []
-            if windows.isEmpty, !target.fullScreen {
-                return tell(asked == .cannotComplete ? "APP IS BUSY" : "NO WINDOW", "an app did not list its windows", code: asked)
+            func resolve() {
+                if target.followingEntry, newest[target.number] != turn { return }
+                if target.followingEntry, NSWorkspace.shared.frontmostApplication?.processIdentifier != target.app { return }
+                var list: CFTypeRef?
+                let asked = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &list)
+                let windows = (asked == .success ? (list as? [AXUIElement]) : nil) ?? []
+                if windows.isEmpty, !target.fullScreen {
+                    return tell(asked == .cannotComplete ? "APP IS BUSY" : "NO WINDOW", "an app did not list its windows", code: asked)
+                }
+                guard let (window, id) = find(target, among: windows, of: app) else {
+                    // The green-button click may already have animated away while AX still reports a desktop window.
+                    if target.followingEntry, CACurrentMediaTime() - lifted < 1.5 {
+                        queue.asyncAfter(deadline: .now() + 0.05, execute: resolve)
+                    }
+                    return
+                }
+                let job = Job(target: target, place: place, pointer: pointer, lifted: lifted, turn: turn, room: room, app: app, window: window, id: id)
+                newest[id] = job.turn
+                // A window Notch sent into or out of full screen a moment ago may still be on its way: that is waited out
+                // first, as the older request would have, and a window that was on its way out is then placed as fresh.
+                if target.followingEntry {
+                    settle(job, (lifted, true, nil)) { settledJob, done in
+                        guard done, NSWorkspace.shared.frontmostApplication?.processIdentifier == target.app,
+                              settledJob.window.bool("AXFullScreen") == true || settledJob.window.string(kAXSubroleAttribute) == "AXFullScreenWindow" else { return }
+                        go(settledJob)
+                    }
+                } else if let change = changing[id], CACurrentMediaTime() - change.since < 3 {
+                    settle(job, change) { settledJob, _ in go(settledJob, fresh: !change.full) }
+                } else {
+                    go(job)
+                }
             }
-            guard let (window, id) = find(target, among: windows, of: app) else { return }   // closed or disqualified sub-window: do nothing quietly
-            let job = Job(target: target, place: place, pointer: pointer, lifted: lifted, turn: count, room: room, app: app, window: window, id: id)
-            newest[id] = job.turn
-            // A window Notch sent into or out of full screen a moment ago may still be on its way: that is waited out
-            // first, as the older request would have, and a window that was on its way out is then placed as fresh.
-            if let change = changing[id], CACurrentMediaTime() - change.since < 3 {
-                settle(job, change) { settledJob, _ in go(settledJob, fresh: !change.full) }
-            } else {
-                go(job)
-            }
+            resolve()
         }
     }
 
@@ -73,18 +92,19 @@ enum Windows {
     private static func find(_ target: Target, among windows: [AXUIElement], of app: AXUIElement) -> (AXUIElement, CGWindowID)? {
         windows.forEach { AXUIElementSetMessagingTimeout($0, limit) }   // the limit is per element, not per app
         var match = PrivateCalls.windowNumber == nil ? nil : windows.first { number(of: $0) == target.number }
-        if match == nil { match = windows.first { $0.frame.map { near($0, target.frame, within: 8) } ?? false } }
+        if match == nil, !target.followingEntry { match = windows.first { $0.frame.map { near($0, target.frame, within: 8) } ?? false } }
         if let match {
             let subrole = match.string(kAXSubroleAttribute)
             let isFull = match.bool("AXFullScreen") == true || subrole == "AXFullScreenWindow"
             if match.string(kAXRoleAttribute) == kAXWindowRole,
                TitleBar.isStandardOrFullScreenSubrole(subrole, fullScreen: target.fullScreen || isFull),
                match.bool(kAXModalAttribute) != true,
+               !target.followingEntry || (match.value("AXSheets") as? [AXUIElement])?.isEmpty != false,
                !target.fullScreen || isFull {
                 return (match, target.number)
             }
         }
-        guard target.fullScreen else { return nil }
+        guard target.fullScreen, !target.followingEntry else { return nil }
         let pieces = [match?.frame, target.frame].compactMap { $0 }
         // The main and focused windows first, then all the others: the app's main window may be on another display.
         for full in [kAXMainWindowAttribute, kAXFocusedWindowAttribute].compactMap({ app.element($0, limit: limit) }) + windows {
@@ -109,6 +129,7 @@ enum Windows {
         if PrivateCalls.windowNumber != nil, let byID = windows.first(where: { number(of: $0) == job.id }) {
             return byID
         }
+        guard !job.target.followingEntry else { return nil }
         let candidates = [kAXMainWindowAttribute, kAXFocusedWindowAttribute].compactMap { job.app.element($0, limit: limit) } + windows
         return candidates.first {
             $0.string(kAXRoleAttribute) == kAXWindowRole
@@ -198,6 +219,7 @@ enum Windows {
         CGGetDisplaysWithPoint(job.pointer, 1, &display, &found)
         if found == 0 { display = CGMainDisplayID() }
         var last: CGRect?, there = false
+        var exitAttempts = 0, lastExit = change.since
         wait(job, most: 2.5, until: {
             AXUIElementSetMessagingTimeout(currentJob.window, glance)
             defer { AXUIElementSetMessagingTimeout(currentJob.window, limit) }
@@ -210,7 +232,15 @@ enum Windows {
             if fullState == nil {
                 fullState = currentJob.window.string(kAXSubroleAttribute) == "AXFullScreenWindow"
             }
-            let spaceSettled = change.full || !Spaces.fullScreen(on: display) || CACurrentMediaTime() - change.since > 1.2
+            // macOS can acknowledge an exit during its entry animation without acting on it. Setting false again
+            // is safe even if the first exit starts between the read and the write.
+            let time = CACurrentMediaTime()
+            if job.target.followingEntry, !change.full, fullState == true, exitAttempts < 2, time - lastExit >= 0.45 {
+                _ = currentJob.window.set("AXFullScreen", kCFBooleanFalse)
+                exitAttempts += 1
+                lastExit = time
+            }
+            let spaceSettled = Spaces.fullScreen(on: display) == change.full || CACurrentMediaTime() - change.since > 1.2
             there = (fullState == change.full) && spaceSettled
             guard there, let now = currentJob.window.frame, now != change.away || CACurrentMediaTime() - change.since > 1 else { last = nil; return false }
             defer { last = now }
