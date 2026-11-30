@@ -6,6 +6,17 @@ import AppKit
 enum Place {
     case left, right, fill, minimize, topLeft, topRight, lowLeft, lowRight, full, close
 
+    /// A desktop placement can use the first readable frame after a native exit. The later readback
+    /// corrects it if the window manager restores the previous size during the Space transition.
+    func canPlaceOnDesktop(windowFull: Bool?, spaceFull: Bool, frame: CGRect) -> Bool {
+        switch self {
+        case .left, .right, .fill, .topLeft, .topRight, .lowLeft, .lowRight:
+            return windowFull == false && !spaceFull && !frame.isEmpty
+        case .minimize, .full, .close:
+            return false
+        }
+    }
+
     /// The part of the screen the window takes, and the part of the small picture that lights up.
     var unit: CGRect {
         switch self {

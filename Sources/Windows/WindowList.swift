@@ -8,6 +8,29 @@ struct Target {
     let frame: CGRect
     let fullScreen: Bool
     let filled: Bool   // a swipe up from a window filling the usable screen enters native full screen
+    var followingEntry = false
+}
+
+/// One sideways follow-up at the spot where this window was sent into native full screen.
+struct FullScreenEntry {
+    let window: Target
+    let point: CGPoint
+    let since: Double
+
+    func target(at start: CGPoint, now: Double, frontApp: pid_t?) -> Target? {
+        guard (0...1.5).contains(now - since), hypot(start.x - point.x, start.y - point.y) <= 3,
+              frontApp == window.app else { return nil }
+        return Target(app: window.app, number: window.number, frame: window.frame, fullScreen: true, filled: false, followingEntry: true)
+    }
+
+    enum Direction { case undecided, horizontal, pass }
+    static func direction(_ travel: CGPoint) -> Direction {
+        switch SwipeMath.place(for: travel, current: nil) {
+        case nil: return .undecided
+        case .left, .right: return .horizontal
+        default: return .pass
+        }
+    }
 }
 
 /// The windows on screen, as the window server lists them, front to back. No app is asked anything.

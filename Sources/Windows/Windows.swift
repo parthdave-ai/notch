@@ -46,45 +46,63 @@ enum Windows {
     static func send(_ target: Target, to place: Place, pointer: CGPoint = .zero, room: CGRect, lifted: Double) {
         queue.async {
             count += 1
+            let turn = count
+            if target.followingEntry { newest[target.number] = turn }
             let app = AXUIElementCreateApplication(target.app)
             AXUIElementSetMessagingTimeout(app, limit)
-            var list: CFTypeRef?
-            let asked = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &list)
-            let windows = (asked == .success ? (list as? [AXUIElement]) : nil) ?? []
-            if windows.isEmpty, !target.fullScreen {
-                return tell(asked == .cannotComplete ? "APP IS BUSY" : "NO WINDOW", "an app did not list its windows", code: asked)
+            func resolve() {
+                if target.followingEntry, newest[target.number] != turn { return }
+                if target.followingEntry, NSWorkspace.shared.frontmostApplication?.processIdentifier != target.app { return }
+                var list: CFTypeRef?
+                let asked = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &list)
+                let windows = (asked == .success ? (list as? [AXUIElement]) : nil) ?? []
+                if windows.isEmpty, !target.fullScreen {
+                    return tell(asked == .cannotComplete ? "APP IS BUSY" : "NO WINDOW", "an app did not list its windows", code: asked)
+                }
+                guard let (window, id, full) = find(target, among: windows, of: app) else {
+                    // The green-button click may already have animated away while AX still reports a desktop window.
+                    if target.followingEntry, CACurrentMediaTime() - lifted < 1.5 {
+                        queue.asyncAfter(deadline: .now() + 0.05, execute: resolve)
+                    }
+                    return
+                }
+                let job = Job(target: target, place: place, pointer: pointer, lifted: lifted, turn: turn, room: room, app: app, window: window, id: id)
+                newest[id] = job.turn
+                // The explicit sideways follow-up can reverse entry as soon as the exact window reports full screen.
+                // Other swipes finish a pending transition before applying their action.
+                if !target.followingEntry, let change = changing[id], CACurrentMediaTime() - change.since < 3 {
+                    settle(job, change) { settledJob, _ in go(settledJob, fresh: !change.full) }
+                } else {
+                    if target.followingEntry, NSWorkspace.shared.frontmostApplication?.processIdentifier != target.app { return }
+                    go(job, knownFull: full, duringEntry: target.followingEntry)
+                }
             }
-            guard let (window, id) = find(target, among: windows, of: app) else { return }   // closed or disqualified sub-window: do nothing quietly
-            let job = Job(target: target, place: place, pointer: pointer, lifted: lifted, turn: count, room: room, app: app, window: window, id: id)
-            newest[id] = job.turn
-            // A window Notch sent into or out of full screen a moment ago may still be on its way: that is waited out
-            // first, as the older request would have, and a window that was on its way out is then placed as fresh.
-            if let change = changing[id], CACurrentMediaTime() - change.since < 3 {
-                settle(job, change) { settledJob, _ in go(settledJob, fresh: !change.full) }
-            } else {
-                go(job)
-            }
+            resolve()
         }
     }
 
     /// The app's own element for the window the swipe began on, and its number: the one with the window's number,
     /// or failing that the one with its frame. Accepts both `AXStandardWindow` and `AXFullScreenWindow` (which macOS
     /// sets while an AppKit window is in native full screen).
-    private static func find(_ target: Target, among windows: [AXUIElement], of app: AXUIElement) -> (AXUIElement, CGWindowID)? {
+    private static func find(_ target: Target, among windows: [AXUIElement], of app: AXUIElement) -> (AXUIElement, CGWindowID, Bool)? {
         windows.forEach { AXUIElementSetMessagingTimeout($0, limit) }   // the limit is per element, not per app
         var match = PrivateCalls.windowNumber == nil ? nil : windows.first { number(of: $0) == target.number }
-        if match == nil { match = windows.first { $0.frame.map { near($0, target.frame, within: 8) } ?? false } }
+        if match == nil, !target.followingEntry { match = windows.first { $0.frame.map { near($0, target.frame, within: 8) } ?? false } }
         if let match {
-            let subrole = match.string(kAXSubroleAttribute)
-            let isFull = match.bool("AXFullScreen") == true || subrole == "AXFullScreenWindow"
-            if match.string(kAXRoleAttribute) == kAXWindowRole,
+            let attrs = [kAXRoleAttribute, kAXSubroleAttribute, "AXFullScreen", kAXModalAttribute]
+                + (target.followingEntry ? ["AXSheets"] : [])
+            let facts = match.values(attrs)
+            let subrole = facts[1] as? String
+            let isFull = (facts[2] as? Bool) == true || subrole == "AXFullScreenWindow"
+            if (facts[0] as? String) == kAXWindowRole,
                TitleBar.isStandardOrFullScreenSubrole(subrole, fullScreen: target.fullScreen || isFull),
-               match.bool(kAXModalAttribute) != true,
+               (facts[3] as? Bool) != true,
+               !target.followingEntry || (facts[4] as? [AXUIElement])?.isEmpty != false,
                !target.fullScreen || isFull {
-                return (match, target.number)
+                return (match, target.number, isFull)
             }
         }
-        guard target.fullScreen else { return nil }
+        guard target.fullScreen, !target.followingEntry else { return nil }
         let pieces = [match?.frame, target.frame].compactMap { $0 }
         // The main and focused windows first, then all the others: the app's main window may be on another display.
         for full in [kAXMainWindowAttribute, kAXFocusedWindowAttribute].compactMap({ app.element($0, limit: limit) }) + windows {
@@ -96,7 +114,7 @@ enum Windows {
                   full.bool(kAXModalAttribute) != true,
                   let whole = full.frame else { continue }
             if pieces.isEmpty || pieces.contains(where: { $0.isTitleStrip(of: whole) || near($0, whole, within: 8) }) {
-                return (full, number(of: full) ?? target.number)
+                return (full, number(of: full) ?? target.number, true)
             }
         }
         return nil
@@ -109,6 +127,7 @@ enum Windows {
         if PrivateCalls.windowNumber != nil, let byID = windows.first(where: { number(of: $0) == job.id }) {
             return byID
         }
+        guard !job.target.followingEntry else { return nil }
         let candidates = [kAXMainWindowAttribute, kAXFocusedWindowAttribute].compactMap { job.app.element($0, limit: limit) } + windows
         return candidates.first {
             $0.string(kAXRoleAttribute) == kAXWindowRole
@@ -125,8 +144,8 @@ enum Windows {
     }
 
     /// `fresh` means the window has just come out of full screen.
-    private static func go(_ job: Job, fresh: Bool = false) {
-        let full = job.window.bool("AXFullScreen") == true || job.window.string(kAXSubroleAttribute) == "AXFullScreenWindow"
+    private static func go(_ job: Job, fresh: Bool = false, knownFull: Bool? = nil, duringEntry: Bool = false) {
+        let full = knownFull ?? (job.window.bool("AXFullScreen") == true || job.window.string(kAXSubroleAttribute) == "AXFullScreenWindow")
         switch job.place {
         case .close: close(job)   // where it is, full screen or not: its red button works there, and a document with changes asks there
         case .full: if !full { enter(job) }   // already in full screen: nothing to do
@@ -136,9 +155,17 @@ enum Windows {
             // minimised before that is done.
             let away = job.window.frame
             var asked = job.window.set("AXFullScreen", kCFBooleanFalse)
-            if asked != .success, asked != .cannotComplete,
-               let button = job.window.element(kAXFullScreenButtonAttribute, limit: limit) {
-                asked = AXUIElementPerformAction(button, kAXPressAction as CFString)
+            if asked != .success, asked != .cannotComplete {
+                // Some apps only support their green button. Let entry finish before attempting a toggle.
+                if duringEntry {
+                    return settle(job, (CACurrentMediaTime(), true, nil)) { ready, done in
+                        guard done, NSWorkspace.shared.frontmostApplication?.processIdentifier == job.target.app else { return }
+                        go(ready)
+                    }
+                }
+                if let button = job.window.element(kAXFullScreenButtonAttribute, limit: limit) {
+                    asked = AXUIElementPerformAction(button, kAXPressAction as CFString)
+                }
             }
             // Refused outright (not just slow to answer): said at once, as going into full screen does.
             guard asked == .success || asked == .cannotComplete else {
@@ -198,6 +225,7 @@ enum Windows {
         CGGetDisplaysWithPoint(job.pointer, 1, &display, &found)
         if found == 0 { display = CGMainDisplayID() }
         var last: CGRect?, there = false
+        var exitAttempts = 0, lastExit = change.since
         wait(job, most: 2.5, until: {
             AXUIElementSetMessagingTimeout(currentJob.window, glance)
             defer { AXUIElementSetMessagingTimeout(currentJob.window, limit) }
@@ -207,12 +235,24 @@ enum Windows {
                 AXUIElementSetMessagingTimeout(currentJob.window, glance)
                 fullState = currentJob.window.bool("AXFullScreen")
             }
-            if fullState == nil {
-                fullState = currentJob.window.string(kAXSubroleAttribute) == "AXFullScreenWindow"
+            if fullState == nil, let subrole = currentJob.window.string(kAXSubroleAttribute) {
+                fullState = subrole == "AXFullScreenWindow"
             }
-            let spaceSettled = change.full || !Spaces.fullScreen(on: display) || CACurrentMediaTime() - change.since > 1.2
+            // macOS can acknowledge an exit during its entry animation without acting on it. Setting false again
+            // is safe even if the first exit starts between the read and the write.
+            let time = CACurrentMediaTime()
+            if job.target.followingEntry, !change.full, fullState == true, exitAttempts < 6, time - lastExit >= 0.25,
+               NSWorkspace.shared.frontmostApplication?.processIdentifier == job.target.app {
+                _ = currentJob.window.set("AXFullScreen", kCFBooleanFalse)
+                exitAttempts += 1
+                lastExit = time
+            }
+            let spaceFull = Spaces.fullScreen(on: display)
+            let spaceSettled = spaceFull == change.full || time - change.since > 1.2
             there = (fullState == change.full) && spaceSettled
-            guard there, let now = currentJob.window.frame, now != change.away || CACurrentMediaTime() - change.since > 1 else { last = nil; return false }
+            guard there, let now = currentJob.window.frame else { last = nil; return false }
+            if !change.full, job.place.canPlaceOnDesktop(windowFull: fullState, spaceFull: spaceFull, frame: now) { return true }
+            guard now != change.away || time - change.since > 1 else { last = nil; return false }
             defer { last = now }
             return now == last
         }) { done in
@@ -317,14 +357,14 @@ enum Windows {
             guard let value = AXValueCreate(.cgPoint, &origin) else { return .failure }
             return window.set(kAXPositionAttribute, value)
         }
-        // Battle-tested Size -> Position -> Size sequence: if macOS clamped the first resize while the window sat at
-        // its old origin (or clamped the move while it still had its old size), the post-move resize applies the exact
-        // target size cleanly in one pass without failing when a heavy app reflows asynchronously.
+        // Pick the order that fits the display best. Only repeat the resize before readback if the old
+        // origin could have caused macOS to clamp the requested size.
         let resize = !near(was.size, want.size, within: 1), reposition = !near(was.origin, want.origin)   // a size a point short is the app's own
-        if overflow(CGRect(origin: was.origin, size: want.size), room) <= overflow(CGRect(origin: want.origin, size: was.size), room) {
+        let resizeOverflow = overflow(CGRect(origin: was.origin, size: want.size), room)
+        if resizeOverflow <= overflow(CGRect(origin: want.origin, size: was.size), room) {
             if resize { size(want.size) }
             if reposition { move(want.origin) }
-            if resize && reposition { size(want.size) }
+            if resize && reposition && resizeOverflow > 0 { size(want.size) }
         } else {
             if reposition { move(want.origin) }
             if resize { size(want.size) }

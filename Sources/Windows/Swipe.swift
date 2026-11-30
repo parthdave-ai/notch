@@ -35,6 +35,8 @@ enum Swipe {
     private static var session = 0
     private static var window: Target?
     private static var holding: Gesture?
+    private static var followUp: Target?
+    private static var followUpTravel = CGPoint.zero
     private static var held: [CGEvent] = []
     private static var asked = 0
     private static var giving: Gesture?
@@ -50,7 +52,7 @@ enum Swipe {
     static func start(ask: Bool) -> String? {
         guard Permissions.trusted(ask: ask), Watchdog.allowed() else { return "NEEDS ACCESSIBILITY PERMISSION" }
         if tap == nil {
-            guard let port = EventTap.make(CGEventMask(1 << CGEventType.scrollWheel.rawValue | 1 << EventCodes.gesture),
+            guard let port = EventTap.make(CGEventMask(1 << CGEventType.scrollWheel.rawValue | 1 << EventCodes.gesture | 1 << CGEventType.leftMouseDown.rawValue),
                                            callback: { _, type, event, _ in Swipe.route(type, event).map(Unmanaged.passUnretained) }) else {
                 if !refused { Log.failed(.windows, "macOS refused the scroll tap") }
                 refused = true
@@ -108,6 +110,10 @@ enum Swipe {
             return event
         }
         if event.getIntegerValueField(.eventSourceUserData) == mark || event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) { return event }
+        if type == .leftMouseDown {
+            Bars.mouseDown(at: event.location, modified: !event.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate, .maskShift]))
+            return event
+        }
         if type.rawValue == EventCodes.gesture { return pinch(event) }
         guard type == .scrollWheel, event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0 else { return event }
         return scroll(event)
@@ -118,7 +124,11 @@ enum Swipe {
         let glide = event.getIntegerValueField(.scrollWheelEventMomentumPhase)
         let touch = phase == EventCodes.scrollBegan || phase == EventCodes.scrollMayBegin
         if holding == .scroll {
-            if !touch { held.append(event.copy() ?? event); return nil }
+            if !touch {
+                held.append(event.copy() ?? event)
+                if followUp != nil { checkDirection(event) }
+                return nil
+            }
             give()
         }
         if giving == .scroll {
@@ -163,14 +173,42 @@ enum Swipe {
         holding = gesture; held = [event.copy() ?? event]
         asked += 1
         let question = asked
-        Bars.ask(at: event.location) { target in onTap { answered(question, target) } }
+        Bars.ask(at: event.location, scroll: gesture == .scroll) { target in onTap { answered(question, target) } }
         DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + 0.25) { onTap { answered(question, nil) } }
         return nil
     }
 
     private static func answered(_ question: Int, _ target: Target?) {
-        guard question == asked, let gesture = holding, let first = held.first else { return }
+        guard question == asked, let gesture = holding else { return }
         guard let target else { return give() }
+        if target.followingEntry {
+            followUp = target
+            followUpTravel = .zero
+            for event in held {
+                guard followUp != nil else { break }
+                checkDirection(event)
+            }
+        } else {
+            accept(gesture, target)
+        }
+    }
+
+    private static func checkDirection(_ event: CGEvent) {
+        guard let target = followUp else { return }
+        let phase = event.getIntegerValueField(.scrollWheelEventScrollPhase)
+        if phase == EventCodes.scrollEnded || phase == EventCodes.scrollCancelled { return give() }
+        followUpTravel = SwipeMath.advance(followUpTravel, dx: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2),
+                                           dy: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1))
+        switch FullScreenEntry.direction(followUpTravel) {
+        case .horizontal: accept(.scroll, target)
+        case .pass: give()
+        case .undecided: break
+        }
+    }
+
+    private static func accept(_ gesture: Gesture, _ target: Target) {
+        guard let first = held.first else { return }
+        followUp = nil
         let rest = held.dropFirst()
         holding = nil; held = []
         start(target, at: first, pinch: gesture == .pinch)
@@ -180,6 +218,7 @@ enum Swipe {
 
     private static func give() {
         guard let gesture = holding else { return }
+        followUp = nil
         holding = nil; giving = gesture
         held.forEach(post)
         held = []
@@ -193,6 +232,8 @@ enum Swipe {
     }
 
     private static func reset() {
+        Bars.forgetEntry()
+        followUp = nil
         holding = nil; held = []
         active = false; coasting = false; pinching = false; giving = nil
         window = nil
@@ -230,6 +271,7 @@ enum Swipe {
         guard let target = window else { return }
         window = nil
         let lifted = CACurrentMediaTime(), wasShown = shown
+        if place == .full { Bars.remember(target, at: anchor, since: lifted) }
         shown = false
         DispatchQueue.main.async {
             if wasShown { Pointer.show(nil, at: .zero) }
@@ -247,6 +289,7 @@ enum Swipe {
         let dy = sign * CGFloat(event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1))
         travel = SwipeMath.advance(travel, dx: dx, dy: dy)
         var now = SwipeMath.place(for: travel, current: pick)
+        if window?.followingEntry == true, now != .left, now != .right { now = nil }
 
         let up = -dy
         let across2 = CGFloat(event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2))

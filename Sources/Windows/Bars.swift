@@ -9,17 +9,55 @@ import AppKit
 enum Bars {
     private static let queue = DispatchQueue(label: "notch.bars", qos: .userInteractive)
     private static let timeout: Float = 0.18
+    private static var entry: FullScreenEntry?   // only touched on queue
 
-    static func ask(at point: CGPoint, answer: @escaping (Target?) -> Void) {
-        let deadline = CACurrentMediaTime() + 0.22
+    static func remember(_ target: Target, at point: CGPoint, since: Double) {
+        queue.async { entry = FullScreenEntry(window: target, point: point, since: since) }
+    }
+
+    static func forgetEntry() { queue.async { entry = nil } }
+
+    /// Capture the real green button before mouse-up starts moving the window.
+    static func mouseDown(at point: CGPoint, modified: Bool) {
+        let since = CACurrentMediaTime()
+        queue.async {
+            entry = nil
+            guard !modified, CACurrentMediaTime() - since < 0.22,
+                  let target = candidate(at: point), !target.fullScreen else { return }
+            let root = AXUIElementCreateApplication(target.app)
+            AXUIElementSetMessagingTimeout(root, timeout)
+            guard let window = findWindow(in: root, for: target, by: since + 0.22),
+                  window.bool("AXFullScreen") != true else { return }
+            for name in [kAXFullScreenButtonAttribute, kAXZoomButtonAttribute] {
+                if let button = window.element(name, limit: timeout), button.frame?.contains(point) == true {
+                    entry = FullScreenEntry(window: target, point: point, since: since)
+                    return
+                }
+            }
+        }
+    }
+
+    private static func candidate(at point: CGPoint) -> Target? {
+        var display = CGDirectDisplayID(0), found = UInt32(0)
+        if CGGetDisplaysWithPoint(point, 1, &display, &found) != .success || found == 0 { display = CGMainDisplayID() }
+        return WindowList.target(at: point, on: CGDisplayBounds(display), fullScreen: Spaces.fullScreen(on: display),
+                                 in: WindowList.read(), ownApp: getpid(), cursorLevel: Int(CGWindowLevelForKey(.cursorWindow)))
+    }
+
+    static func ask(at point: CGPoint, scroll: Bool, answer: @escaping (Target?) -> Void) {
+        let began = CACurrentMediaTime()
+        let deadline = began + 0.22
         queue.async {
             guard CACurrentMediaTime() < deadline,
                   !CGEventSource.buttonState(.combinedSessionState, button: .left),
                   !CGEventSource.buttonState(.combinedSessionState, button: .right) else { return answer(nil) }
-            var display = CGDirectDisplayID(0), found = UInt32(0)
-            if CGGetDisplaysWithPoint(point, 1, &display, &found) != .success || found == 0 { display = CGMainDisplayID() }
-            guard let target = WindowList.target(at: point, on: CGDisplayBounds(display), fullScreen: Spaces.fullScreen(on: display),
-                                                 in: WindowList.read(), ownApp: getpid(), cursorLevel: Int(CGWindowLevelForKey(.cursorWindow))),
+            if let recent = entry {
+                entry = nil
+                if scroll, PrivateCalls.windowNumber != nil, let target = recent.target(at: point, now: began, frontApp: NSWorkspace.shared.frontmostApplication?.processIdentifier) {
+                    return answer(target)
+                }
+            }
+            guard let target = candidate(at: point),
                   verify(at: point, for: target, by: deadline) else { return answer(nil) }
             answer(target)
         }
@@ -91,11 +129,12 @@ enum Bars {
     }
 
     private static func findWindow(in root: AXUIElement, for target: Target, by deadline: Double) -> AXUIElement? {
-        var candidates: [AXUIElement] = [kAXFocusedWindowAttribute, kAXMainWindowAttribute].compactMap { root.element($0, limit: timeout) }
-        if let list = root.value(kAXWindowsAttribute) as? [AXUIElement] { candidates += list }
+        let candidates = root.value(kAXWindowsAttribute) as? [AXUIElement]
+            ?? [kAXFocusedWindowAttribute, kAXMainWindowAttribute].compactMap { root.element($0, limit: timeout) }
         if let numbering = PrivateCalls.windowNumber {
             for candidate in candidates {
                 guard CACurrentMediaTime() < deadline else { return nil }
+                AXUIElementSetMessagingTimeout(candidate, timeout)
                 var id = CGWindowID(0)
                 if numbering(candidate, &id) == .success, id == target.number { return candidate }
             }

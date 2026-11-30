@@ -3,6 +3,17 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.8 - 2026-11-29
+
+### Changed
+- Half, quarter and fill snaps ask the target app fewer questions and skip a redundant resize when the new size fits.
+- A quick half-screen swipe during native full-screen entry requests an exit immediately. Notch places the window on its first confirmed desktop frame and rechecks the final position after the Space transition.
+
+## 0.10.7 - 2026-11-29
+
+### Fixed
+- After entering native full screen with the green button or a title-bar swipe, a quick sideways swipe at the same spot requests a half-screen placement as soon as the window can leave its Space.
+
 ## 0.10.6 - 2026-11-29
 
 ### Fixed
