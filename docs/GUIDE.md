@@ -40,7 +40,8 @@ Back to the [front page](../README.md).
   once. No app uses that combination, so every Caps Lock shortcut is yours. Off at first.
 - **SWIPE TITLE BARS.** Two fingers on a window's title bar: left or right for half the screen, diagonally for a
   quarter, up to fill it, down to minimise. Rest, then up again, for full screen. Pinch to close. A small picture
-  follows your fingers, and the trackpad knocks as the choice changes. Off at first.
+  follows your fingers, and the trackpad knocks as the choice changes. For another swipe, put the pointer on the
+  window's new title bar. In full screen, use the top edge or the revealed title bar. Off at first.
 - **INCOGNITO.** DICTATE and TEXT work without showing or playing anything, and their text leaves the clipboard soon
   after. Off at first.
 - **Shortcuts.** ⌃⌥S for SHOT, ⌃⌥T for TEXT, ⌃⌥R for REC, and ⌃⌥⇧⌘D for DICTATE, which is Caps Lock-D with the hyper
