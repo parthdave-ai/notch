@@ -198,7 +198,7 @@ enum Windows {
         }
         // Fresh out of full screen, macOS may still put the window back where it was before as the Space transition
         // finishes: verify at 0.3 s and 0.65 s with a fresh Desktop `visibleFrame` and re-apply placement if moved.
-        guard let placed = place(job), fresh else { return }
+        guard let placed = place(job, showSeam: job.place == .left || job.place == .right), fresh else { return }
         for delay in [0.3, 0.65] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                 let latestRoom = Windows.room(at: job.pointer, fallback: job.target.frame)
@@ -334,7 +334,7 @@ enum Windows {
     /// Puts the window in its place exactly: each edge on a whole point and shared with the place next to it, the
     /// fewest changes sent (none when it is there already), read back and put right. Returns where it ended.
     @discardableResult
-    private static func place(_ job: Job) -> CGRect? {
+    private static func place(_ job: Job, showSeam: Bool = false) -> CGRect? {
         let window = job.window, room = job.room, unit = job.place.unit
         func x(_ part: CGFloat) -> CGFloat { (room.minX + part * room.width).rounded() }
         func y(_ part: CGFloat) -> CGFloat { (room.minY + part * room.height).rounded() }
@@ -397,6 +397,9 @@ enum Windows {
             if let last = window.frame { currentFrame = last }
         }
         if !near(currentFrame.origin, at, within: 1) { tell("WILL NOT MOVE", "a window would not move", code: answer) }
+        if showSeam, near(currentFrame, want, within: 1) {
+            DispatchQueue.main.async { Pointer.showSeam(in: room) }
+        }
         return currentFrame
     }
 
