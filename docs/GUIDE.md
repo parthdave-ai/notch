@@ -40,8 +40,9 @@ Back to the [front page](../README.md).
   once. No app uses that combination, so every Caps Lock shortcut is yours. Off at first.
 - **SWIPE TITLE BARS.** Two fingers on a window's title bar: left or right for half the screen, diagonally for a
   quarter, up to fill it, down to minimise. Rest, then up again, for full screen. Pinch to close. A small picture
-  follows your fingers, and the trackpad knocks as the choice changes. Half-screen windows meet edge to edge.
-  A thin white line briefly marks the split after the window lands. Reduce Motion skips the line.
+  at the pointer shows a four-pane grid and lights the selected destination. The trackpad knocks as the choice changes.
+  Four corner brackets mark a half, quarter, filled or full-screen window when it lands. Minimise and close briefly
+  animate their yellow and red symbols at the pointer. Reduce Motion keeps a static preview and skips the landing effects.
   For another swipe, put the pointer on the
   window's new title bar. Immediately after entering full screen, you can also swipe sideways from the same spot
   to take half the screen. Later, use the top edge or the revealed title bar. Off at first.
