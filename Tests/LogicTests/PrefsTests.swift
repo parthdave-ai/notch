@@ -27,6 +27,7 @@ let todaysReads: [String: (UserDefaults) -> Any] = [
     "shortcut.TEXT": { $0.string(forKey: "shortcut.TEXT") ?? "17,6144,⌃⌥T" },
     "shortcut.REC": { $0.string(forKey: "shortcut.REC") ?? "15,6144,⌃⌥R" },
     "shortcut.DICT": { $0.string(forKey: "shortcut.DICT") ?? "2,6912,⇪D" },
+    "dictationModel": { $0.string(forKey: "dictationModel") ?? "apple" },
     "paste": { $0.object(forKey: "paste") as? Bool != false },             // Paste: on unless switched off
     "hush": { $0.object(forKey: "hush") as? Bool != false },               // Quiet: on unless switched off
     "hear": { $0.bool(forKey: "hear") },
@@ -39,6 +40,7 @@ let todaysReads: [String: (UserDefaults) -> Any] = [
     "clicks": { $0.bool(forKey: "clicks") },                               // registered at launch, true
     "camShape": { $0.integer(forKey: "camShape") },                        // Session, Stage
     "camWidth": { $0.double(forKey: "camWidth") },                         // Stage
+    "transcriptionModel": { $0.string(forKey: "transcriptionModel") ?? "scribe" },
     "speakers": { $0.object(forKey: "speakers") as? Bool != false },       // Transcribe: on unless switched off (new with TRANSCRIBE)
 ]
 
@@ -54,6 +56,8 @@ func plainRead(_ key: String, _ settings: UserDefaults) -> Any {
 
 /// Values a setting can be saved with: changed one way and the other.
 let savedValues: [String: [Any]] = [
+    "dictationModel": ["apple", "scribe", "whisper:/models/test.bin"],
+    "transcriptionModel": ["scribe", "whisper:/models/test.bin"],
     "hidden": ["CAM,FAN", ""], "quality": ["SMALL", "SHARP", "BALANCED"], "fps": [30, 60],
     "shortcut.SHOT": ["43,6144,⌃⌥,", "1,6144,⌃⌥S"], "shortcut.TEXT": ["122,6912,⇪F1"], "shortcut.REC": ["15,6144,⌃⌥R"],
     "shortcut.DICT": ["2,4096,⌃D"], "camShape": [2, 0], "camWidth": [240.0, 0.0],

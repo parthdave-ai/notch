@@ -3,6 +3,74 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.22 - 2026-11-30
+
+### Changed
+- Hidden gauges stop sampling. The notch polls only the readings needed on screen or for an enabled warning. Settings checks hardware and permissions on the pages that display them.
+- Settings, recording and notch controls support keyboard focus and accessibility actions. The Speech picker can change the running dictation model. Mirror explains when the camera is unavailable.
+- Short local dictation phrases can appear after a pause. Live text now wraps when the transcript changes, and interleaved microphone input preserves the first channel's frames.
+- Ordinary scrolling returns to the app after the buffered beginning of a gesture. Snapping verifies the original window before applying a delayed placement, and Hyper Key preserves existing Caps Lock mappings.
+- Simultaneous captures, transcripts and compressed exports get distinct filenames. Compression estimates start when the size chooser opens. Recording and save callbacks stay with the recording that started them.
+- The installer verifies the replacement before quitting the running app and can restore the previous copy if the replacement fails to open.
+
+## 0.10.21 - 2026-11-30
+
+### Added
+- Snaps have short directional sounds. Halves land on their side, upper and lower quarters rise or fall, and fill, full screen, minimise and close each have their own cadence. Practice and Watch play the same sounds when Sound Effects is on.
+
+## 0.10.20 - 2026-11-30
+
+### Changed
+- Click the practice desktop or choose a gesture to start practicing. Move the pointer to preview a placement and click to snap the sample.
+- Real window snaps use the tutorial’s dashed destination outline and 180 ms ease-out. The pointer stays visible throughout the gesture.
+
+## 0.10.19 - 2026-11-30
+
+### Changed
+- Hyper Key and Window Snapping use small switches in their page headings. The snapping tutorial demonstrates two-finger gestures and lets you snap a practice window by swiping or dragging its title bar.
+
+## 0.10.18 - 2026-11-30
+
+### Changed
+- Hyper Key now has a pinned MacBook keyboard preview. Its Caps Lock indicator follows activation, and the four modifier keys light up when Hyper Key is ready.
+
+## 0.10.17 - 2026-11-30
+
+### Changed
+- Hyper Key shows a lit Caps Lock capsule when active and an amber indicator while waiting. Window Snapping previews all ten gestures on a miniature desktop.
+
+## 0.10.16 - 2026-11-30
+
+### Changed
+- Window Snapping and Hyper Key each have a Settings page with a usage guide. Tool key assignments now live in Shortcuts.
+
+## 0.10.15 - 2026-11-30
+
+### Changed
+- Every Settings page has a pinned MacBook display preview. It follows the enabled gauges and tools and uses the notch’s own segmented gauges and hover labels.
+
+## 0.10.14 - 2026-11-30
+
+### Changed
+- The finished-recording card shows where the movie was saved, reveals its actions on hover or focus, confirms file copies, and offers Save a copy as.
+- Settings now has Notch, Speech, Recording, Controls and System pages. Speech has separate preferences for dictation and files.
+
+## 0.10.13 - 2026-11-30
+
+### Changed
+- Click the model name on the live DICTATE strip to switch while listening. The new model takes the next microphone buffer, and both parts appear in the same transcript.
+
+## 0.10.12 - 2026-11-30
+
+- Settings → Dictation → Model selects Apple SpeechTranscriber, Scribe or locally installed Whisper and Parakeet weights for microphone dictation. The strip shows the active model. Local engines transcribe during pauses and finish the last phrase on stop.
+
+## 0.10.11 - 2026-11-30
+
+### Changed
+- TRANSCRIBE shows the active recording model. Choose Scribe, a local OpenAI Whisper model or a local Parakeet model. Each queued recording remembers its model.
+- Recording and compression validate media tracks before attaching them, so an unavailable encoder can report an error safely.
+- Live dictation identifies Apple's SpeechTranscriber. The open panel samples gauges off the UI thread and ranks processes only while FREE is visible.
+
 ## 0.10.10 - 2026-11-30
 
 ### Changed

@@ -25,10 +25,10 @@ import AppKit
     var done: Made?                     // the copy just made, until it has been looked at
 
     @ObservationIgnored var say: (String) -> Void = { _ in }   // shows a short line under the notch
-    @ObservationIgnored private var guess: Task<Void, Never>?   // works out the sizes for `asking`
+    @ObservationIgnored private var inspection: Task<Void, Never>?
+    @ObservationIgnored private var film: Compress.Film?        // shared by the estimates while this offer is visible
     @ObservationIgnored private var job: Task<Void, Never>?     // writes the copy
     @ObservationIgnored private var generation = 0              // numbers each job so a stopped job's cleanup never clears a newer one
-    @ObservationIgnored private var target: URL?                // where it is being written
     @ObservationIgnored private var fade: Task<Void, Never>?    // the clock of `done`
     @ObservationIgnored private var pressMonitor: Any?          // global left-mouse monitor, installed once
 
@@ -45,22 +45,30 @@ import AppKit
         return file
     }
 
-    /// A video was dropped on the notch: the notch asks what to do with it, and the sizes are worked out meanwhile.
+    /// A video was dropped on the notch. Open its tracks once for the chooser and any estimates it requests.
     /// `otherwise` runs instead when the Mac cannot read the file as a video after all.
     func offer(_ file: URL, otherwise: @escaping () -> Void) {
         dismiss()
-        guess = Task {
-            guard let facts = try? await Compress.facts(of: file) else {
+        inspection = Task {
+            guard let film = try? await Compress.Film(file) else {
                 if !Task.isCancelled { otherwise() }
                 return
             }
             guard !Task.isCancelled else { return }
-            asking = Video(file: file, bytes: Shrink.weight(of: file), facts: facts)
-            // The likeliest choice first. Each is a real trial on a few seconds of the video, so each takes a moment.
-            for preset in [Preset.whatsapp, .balanced, .best] {
-                guard let size = try? await Compress.estimate(file, as: preset), !Task.isCancelled, asking?.file == file else { continue }
-                asking?.sizes[preset] = size
-            }
+            self.film = film
+            asking = Video(file: file, bytes: Shrink.weight(of: file), facts: film.facts)
+        }
+    }
+
+    /// The visible size chooser owns this task. Leaving it cancels pending encoder trials.
+    func estimateSizes(for file: URL) async {
+        guard let film, asking?.file == file else { return }
+        for preset in [Preset.whatsapp, .balanced, .best] {
+            guard !Task.isCancelled, asking?.file == file else { return }
+            if asking?.sizes[preset] != nil { continue }
+            let size = try? await Compress.estimate(film, as: preset)
+            guard !Task.isCancelled, asking?.file == file else { return }
+            asking?.sizes[preset] = size
         }
     }
 
@@ -74,27 +82,24 @@ import AppKit
            let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
             beside = downloads.appendingPathComponent(video.file.lastPathComponent)
         }
-        let target = Preset.target(for: beside) { FileManager.default.fileExists(atPath: $0.path) }
         generation += 1
         let mine = generation
-        self.target = target
         working = Transcribe.Working(stage: "COMPRESSING", fraction: 0, title: video.file.deletingPathExtension().lastPathComponent)
         // Without this, macOS slows the work many times over once nothing of Notch's is on screen.
         let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Compressing")
         job = Task {
+            defer {
+                ProcessInfo.processInfo.endActivity(awake)
+                if self.generation == mine { (job, working) = (nil, nil) }
+            }
             do {
-                try await Compress.run(video.file, to: target, as: preset) { now in
+                let copy = try await Compress.run(video.file, beside: beside, as: preset) { now in
                     if self.generation == mine { self.working?.fraction = now }
                 }
-                guard self.generation == mine else {
-                    ProcessInfo.processInfo.endActivity(awake)
-                    return
-                }
-                let bytes = Shrink.weight(of: target)
-                if bytes < video.bytes {
-                    show(Made(file: target, bytes: bytes, saved: Preset.saved(bytes, of: video.bytes)))
+                guard self.generation == mine else { return }
+                if let copy {
+                    show(Made(file: copy.file, bytes: copy.bytes, saved: Preset.saved(copy.bytes, of: video.bytes)))
                 } else {
-                    try? FileManager.default.removeItem(at: target)   // a copy that is no smaller is no use to anyone
                     say("ALREADY AS SMALL AS IT GETS")
                 }
             } catch {
@@ -105,8 +110,6 @@ import AppKit
                     }
                 }
             }
-            ProcessInfo.processInfo.endActivity(awake)
-            if self.generation == mine { (job, self.target, working) = (nil, nil, nil) }
         }
     }
 
@@ -117,8 +120,6 @@ import AppKit
         job.cancel()
         self.job = nil
         working = nil   // the notch folds at once
-        if let target { try? FileManager.default.removeItem(at: target) }   // `Compress` removes it too, if Notch lives that long
-        self.target = nil
         say("STOPPED")
     }
 
@@ -126,14 +127,16 @@ import AppKit
     /// appeared stays: the notch narrowing under a resting pointer is not the pointer leaving.
     func left() {
         asking = nil
-        guess?.cancel()
+        inspection?.cancel()
+        film = nil
         if let done, Date().timeIntervalSince(done.since) > 1 { clear() }
     }
 
     /// Takes the choices and the last copy off the notch: something else is to be shown.
     func dismiss() {
         asking = nil
-        guess?.cancel()
+        inspection?.cancel()
+        film = nil
         clear()
     }
 
@@ -152,7 +155,7 @@ import AppKit
             MainActor.assumeIsolated {   // macOS hands these over on the main thread
                 guard let self, self.asking != nil else { return }
                 self.asking = nil
-                self.guess?.cancel()
+                self.film = nil
             }
         }
     }

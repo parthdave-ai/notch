@@ -19,14 +19,15 @@ func memoryInUse(_ vm: vm_statistics64) -> Double {
 /// The CPU reading, from the kernel's tick counts: user, system, idle, nice.
 struct CPUReading {
     var cpu = 0.0
-    var lastTicks = (busy: 0.0, total: 0.0)
+    var lastTicks: (natural_t, natural_t, natural_t, natural_t) = (0, 0, 0, 0)
 
     mutating func take(_ t: (natural_t, natural_t, natural_t, natural_t)) {
         // Copied from Panel/Stats.swift:
-        let busy = Double(t.0) + Double(t.1) + Double(t.3), total = busy + Double(t.2)
-        if total - lastTicks.total >= 50 {
-            cpu = (busy - lastTicks.busy) / (total - lastTicks.total) * 100
-            lastTicks = (busy, total)
+        let busy = Double(t.0 &- lastTicks.0) + Double(t.1 &- lastTicks.1) + Double(t.3 &- lastTicks.3)
+        let total = busy + Double(t.2 &- lastTicks.2)
+        if total >= 50 {
+            cpu = busy / total * 100
+            lastTicks = t
         }
         // End of copy.
     }
@@ -81,6 +82,13 @@ func pages(inUse percent: Int, purgeable: natural_t = 0, free: natural_t = 0) ->
     #expect(reading.cpu == 100)
 }
 
+@Test func cpuContinuesAcrossAnIndividualCounterRollover() {
+    var reading = CPUReading()
+    reading.take((.max - 19, 100, 500, 0))
+    reading.take((10, 110, 560, 0))
+    #expect(reading.cpu == 40)
+}
+
 @Test func smcKeysGoAsFourLettersInTheMacsByteOrder() {
     let request = SMC.request("Tp01", command: 5)
     #expect(Array(request[0..<4]) == [0x31, 0x30, 0x70, 0x54])   // "Tp01" is 0x54703031, lowest byte first
@@ -121,6 +129,16 @@ func keyInfo(size: UInt32, type: String, result: UInt8 = 0) -> [UInt8] {
     output[40] = 132
     #expect(SMC.value(output) == nil)   // no value is no reading, never 0
     #expect(SMC.value(nil) == nil)
+}
+
+@Test func incompleteOrNonFiniteSensorReadingsAreUnavailable() {
+    #expect(!SMC.isFloat([]))
+    #expect(SMC.value([UInt8](repeating: 0, count: 51)) == nil)
+    for value in [Float32.nan, .infinity, -.infinity] {
+        var output = [UInt8](repeating: 0, count: 80)
+        withUnsafeBytes(of: value) { output.replaceSubrange(48..<52, with: $0) }
+        #expect(SMC.value(output) == nil)
+    }
 }
 
 @Test func eachChipGenerationHasItsOwnTemperatureKeys() {

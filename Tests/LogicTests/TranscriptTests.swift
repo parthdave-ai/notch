@@ -88,6 +88,33 @@ import Testing
     #expect(Transcript.place("/home/patricia/Desktop", home: "/home/pat") == "PATRICIA / DESKTOP")          // another home is elsewhere too
 }
 
+@Test func simultaneousSavesPreserveEachTranscriptAndTheOriginal() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "notch-transcript-test-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let title = String(repeating: "🪴", count: 110)
+    let name = "01 " + Transcript.fileName(title)
+    let original = folder.appendingPathComponent(name + ".txt")
+    try "original".write(to: original, atomically: true, encoding: .utf8)
+    try await withThrowingTaskGroup(of: URL.self) { group in
+        for number in 1...8 {
+            group.addTask {
+                let content = "phrase \(number)"
+                let transcript = Transcript(title: title, fullText: content, turns: [])
+                let saved = try #require(try await transcript.save(in: folder, prefix: "01 "))
+                #expect(saved.text == content && saved.words == 2)
+                #expect(try String(contentsOf: saved.file, encoding: .utf8) == content)
+                return saved.file
+            }
+        }
+        var names: Set<URL> = []
+        for try await file in group { names.insert(file) }
+        #expect(names.count == 8)
+    }
+    #expect(try String(contentsOf: original, encoding: .utf8) == "original")
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 9)
+}
+
 @Test func countsAreWrittenWithACommaAndTheRightEnding() {
     #expect(Transcript.count(0, "WORD") == "0 WORDS")
     #expect(Transcript.count(1, "WORD") == "1 WORD")

@@ -28,9 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_: Notification) {
         Prefs.register()   // the value each setting has until it is changed, in place before anything reads one
         Sound.prepare()
-        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() {
-            previousApp = front
-        }
+        remember(NSWorkspace.shared.frontmostApplication)
         if !UserDefaults.standard.bool(forKey: Prefs.welcomed) { welcome = welcomeCard() }   // the first launch; place() puts it up
         place()
         let center = NotificationCenter.default
@@ -41,10 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // (otherwise WindowServer routes keystrokes to Notch with keyWindow = 0 and typing appears dead).
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
             MainActor.assumeIsolated {
-                if let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                   app.processIdentifier != getpid() {
-                    self?.previousApp = app
-                }
+                self?.remember(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
             }
         }
         center.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
@@ -77,7 +72,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Caps Lock and the Mac's sound go back to how they were, a tap on that sound is taken down, and a transcription
     /// or compression under way is stopped.
-    func applicationWillTerminate(_: Notification) { Hyper.stop(); Swipe.stop(); Quiet.end(); MacSound.stop(wait: true); transcribe.stop(); shrink.stop() }
+    func applicationWillTerminate(_: Notification) {
+        dictation.shutdown()
+        Hyper.stop()
+        Swipe.stop()
+        Quiet.end()
+        MacSound.stop(wait: true)
+        transcribe.stop()
+        shrink.stop()
+    }
 
     /// Quitting while a recording is running or being saved finishes the file first; a cut-off file would not play.
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
@@ -93,36 +96,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeSettings() -> NSWindow {
         if let settingsWindow { return settingsWindow }
         let window = SettingsWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.title = "\(AppInfo.name) Settings"
+        window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true   // the title bar takes the window's black, so it reads as one surface
         window.backgroundColor = .black
         window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: SettingsView())
+        window.contentView = NSHostingView(rootView: SettingsView(transcribe: transcribe, dictation: dictation))
         DispatchQueue.main.async { window.center() }   // after the content has given the window its size
         settingsWindow = window
         return window
     }
 
     @MainActor func showSettings() {
-        if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != getpid() {
-            previousApp = front
-        }
+        remember(NSWorkspace.shared.frontmostApplication)
         makeSettings().makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    private func remember(_ app: NSRunningApplication?) {
+        if let app, app.activationPolicy == .regular, app.processIdentifier != getpid() { previousApp = app }
+    }
+
     /// Hands keyboard focus back to the user's frontmost regular app whenever Notch is active without Settings open.
     @MainActor func restoreFocus() {
-        guard NSApp.isActive, settingsWindow?.isVisible != true else { return }
-        if let app = previousApp, !app.isTerminated, !app.isHidden {
-            app.activate()
-            return
-        }
-        if let top = WindowList.read().first(where: { $0.layer == 0 && $0.seen && $0.app != getpid() }),
-           let app = NSRunningApplication(processIdentifier: top.app),
-           app.activationPolicy == .regular {
-            app.activate()
-            return
+        guard NSApp.isActive, settingsWindow?.isVisible != true, !transcribe.choosingWeights, !Card.pickingDestination else { return }
+        if let app = previousApp, !app.isTerminated, !app.isHidden, app.activate() { return }
+        for window in WindowList.read() where window.layer == 0 && window.seen && window.app != getpid() {
+            if let app = NSRunningApplication(processIdentifier: window.app), app.activationPolicy == .regular,
+               !app.isHidden, app.activate() { return }
         }
         NSApp.deactivate()
     }

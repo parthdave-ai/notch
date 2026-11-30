@@ -17,7 +17,6 @@ enum Hyper {
     private static var state = HyperState()       // only the tap's thread touches this
     private static var holdWatch: Timer?          // runs on main thread ONLY while F18 is held, to catch Secure Input transitions
     private static var remapGeneration = 0        // coalesces delayed Bluetooth keyboard remap retries; main thread only
-    private static var before: [UInt64: [String: Int]] = [:]   // a Caps Lock change a keyboard had before HYPER, by keyboard number; main thread only
     private static var refused = false            // macOS refused to make the tap: the log says so once, not at every retry; main thread only
 
     /// Whether Caps Lock is F18 because of Notch, saved in settings so a crash still cleans up at next launch.
@@ -31,13 +30,14 @@ enum Hyper {
 
     /// Switches the hyper key on, or repairs it if it is on already. Returns nil when working, otherwise why not.
     static func start(ask: Bool) -> String? {
-        guard NSRunningApplication.runningApplications(withBundleIdentifier: "com.knollsoft.Hyperkey").isEmpty else { return "QUIT HYPERKEY FIRST" }
-        guard Permissions.trusted(ask: ask), Watchdog.allowed() else { return "NEEDS ACCESSIBILITY PERMISSION" }
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: "com.knollsoft.Hyperkey").isEmpty else { stop(); return "QUIT HYPERKEY FIRST" }
+        guard Permissions.trusted(ask: ask), Watchdog.allowed() else { stop(); return "NEEDS ACCESSIBILITY PERMISSION" }
         if tap == nil {
             let keys = CGEventMask(1 << CGEventType.keyDown.rawValue | 1 << CGEventType.keyUp.rawValue)
             guard let port = EventTap.make(keys, callback: { _, type, event, _ in Hyper.route(type, event).map(Unmanaged.passUnretained) }) else {
                 if !refused { Log.failed(.keys, "macOS refused the keyboard tap") }
                 refused = true
+                stop()
                 return "KEYBOARD TAP REFUSED"
             }
             tap = port
@@ -79,7 +79,7 @@ enum Hyper {
         }
         tap.map { CGEvent.tapEnable(tap: $0, enable: false) }
         onTap { state.reset() }
-        if remapped { remap(false) }
+        if remapped || UserDefaults.standard.object(forKey: Prefs.capsLockMappings) != nil { remap(false) }
         EventTap.syncActivity(active: Swipe.running)
     }
 
@@ -113,6 +113,9 @@ enum Hyper {
         }
         switch action {
         case .pass:
+            if type == .tapDisabledByUserInput {
+                DispatchQueue.main.async { if !running, remapped { stop() } }
+            }
             return event
         case .swallow:
             return nil
@@ -141,10 +144,12 @@ enum Hyper {
         let startedAt = CACurrentMediaTime()
         holdWatch = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { timer in
             guard running else { timer.invalidate(); holdWatch = nil; return }
-            if IsSecureEventInputEnabled() || CACurrentMediaTime() - startedAt > HyperState.maxIdleHold + 0.5 {
-                timer.invalidate()
-                holdWatch = nil
-                onTap { state.reset() }
+            let now = CACurrentMediaTime(), secureInput = IsSecureEventInputEnabled()
+            if secureInput || now - startedAt > HyperState.maxIdleHold {
+                onTap {
+                    state.expireHold(now: now, secureInput: secureInput)
+                    if !state.held { DispatchQueue.main.async { syncHoldWatch(active: false) } }
+                }
             }
         }
     }
@@ -176,27 +181,38 @@ enum Hyper {
     }
 
     private static func remap(_ change: Bool) {
-        let caps = 0x7_0000_0039, f18 = 0x7_0000_006D
-        let from = kIOHIDKeyboardModifierMappingSrcKey, mine = [from: caps, kIOHIDKeyboardModifierMappingDstKey: f18]
+        let defaults = UserDefaults.standard
+        let stored = defaults.dictionary(forKey: Prefs.capsLockMappings) as? [String: CapsLockMapping.Map]
+        // Releases through 0.10.21 saved a single flag. Honor it once when recovering their remap.
+        let legacy = remapped && stored == nil
+        var original = stored ?? [:]
         let property = kIOHIDUserKeyUsageMapKey as CFString
         let client = IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault)
-        if change { remapped = true }
+        if change, !remapped { defaults.set(original, forKey: Prefs.capsLockMappings); remapped = true }
         for keyboard in IOHIDEventSystemClientCopyServices(client) as? [IOHIDServiceClient] ?? []
         where IOHIDServiceClientConformsTo(keyboard, UInt32(kHIDPage_GenericDesktop), UInt32(kHIDUsage_GD_Keyboard)) != 0 {
-            let id = IOHIDServiceClientGetRegistryID(keyboard) as? UInt64 ?? 0
-            var map = IOHIDServiceClientCopyProperty(keyboard, property) as? [[String: Int]] ?? []
+            guard let registryID = IOHIDServiceClientGetRegistryID(keyboard) as? UInt64 else { continue }
+            let id = String(registryID)
+            let current = IOHIDServiceClientCopyProperty(keyboard, property)
+            guard current == nil || current is CapsLockMapping.Map else { continue }
+            let map = current as? CapsLockMapping.Map ?? []
+            if legacy, map.contains(CapsLockMapping.hyper) { original[id] = [] }
             if change {
-                if map.contains(mine) { continue }
-                if let old = map.first(where: { $0[from] == caps }), old != mine { before[id] = old }
-                map.removeAll { $0[from] == caps }
-                map.append(mine)
-            } else {
-                guard map.contains(mine) else { continue }
-                map.removeAll { $0 == mine }
-                if let old = before[id] { map.append(old) }
+                guard let edit = CapsLockMapping.enabling(in: map) else { continue }
+                original[id] = edit.original
+                defaults.set(original, forKey: Prefs.capsLockMappings)   // save before changing the keyboard
+                if !IOHIDServiceClientSetProperty(keyboard, property, edit.updated as CFArray) {
+                    original.removeValue(forKey: id)
+                    defaults.set(original, forKey: Prefs.capsLockMappings)
+                }
+            } else if let previous = original[id] {
+                if let restored = CapsLockMapping.restoring(previous, in: map),
+                   !IOHIDServiceClientSetProperty(keyboard, property, restored as CFArray) { continue }
+                original.removeValue(forKey: id)
             }
-            IOHIDServiceClientSetProperty(keyboard, property, map as CFArray)
         }
-        if !change { remapped = false; before = [:] }
+        if !change { remapped = false }
+        if !change, original.isEmpty { defaults.removeObject(forKey: Prefs.capsLockMappings) }
+        else if original != stored { defaults.set(original, forKey: Prefs.capsLockMappings) }
     }
 }

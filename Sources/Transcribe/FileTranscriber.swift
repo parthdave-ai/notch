@@ -1,0 +1,112 @@
+import Foundation
+
+/// Local models with whisper.cpp's text-file interface. Each job owns its PCM and output files.
+struct FileTranscriber: RecordingTranscriber {
+    let model: RecordingModel
+    var toolDirectories = [URL(filePath: "/opt/homebrew/bin"), URL(filePath: "/usr/local/bin")]
+    let supportsLinks = false, supportsSpeakers = false
+    private var command: String { model.engine == .parakeet ? "parakeet-cli" : "whisper-cli" }
+
+    private func executable(_ name: String) -> URL? {
+        toolDirectories.map { $0.appending(path: name) }
+            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+    }
+
+    var setupIssue: String? {
+        dictationSetupIssue ?? (executable("ffmpeg") == nil ? "INSTALL FFMPEG" : nil)
+    }
+
+    var dictationSetupIssue: String? {
+        guard executable(command) != nil else { return "INSTALL " + command.uppercased() }
+        guard let file = model.file, FileManager.default.isReadableFile(atPath: file.path),
+              (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return "SELECT A READABLE MODEL FILE" }
+        return nil
+    }
+
+    func transcribe(_ input: String, speakers: Bool, progress: @escaping @MainActor (Scribe.Line.Progress) -> Void) async throws -> Transcript {
+        guard input.hasPrefix("/") else { throw Scribe.Failure.said("Links need the Scribe model") }
+        if let issue = setupIssue { throw Scribe.Failure.said(issue) }
+        guard let decoder = executable("ffmpeg") else {
+            throw Scribe.Failure.said("Local transcription tools unavailable")
+        }
+        let directory = FileManager.default.temporaryDirectory.appending(path: "notch-asr-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let wav = directory.appending(path: "audio.wav")
+        let title = URL(filePath: input).deletingPathExtension().lastPathComponent
+        await progress(.init(stage: 1, fraction: nil, title: title))
+        try await LocalSpeechProcess().run(decoder, ["-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-i", input,
+                                                   "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav.path],
+                                         failure: "Could not read audio from this file")
+        await progress(.init(stage: 4, fraction: nil, title: title))
+        return try await recognize(wav, in: directory, title: title)
+    }
+
+    func transcribeMicrophonePCM(_ file: URL) async throws -> Transcript {
+        if let issue = dictationSetupIssue { throw Scribe.Failure.said(issue) }
+        // The microphone already recorded mono 16 kHz PCM. Keep the engine's files in the same private session.
+        let directory = file.deletingLastPathComponent().appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        return try await recognize(file, in: directory, title: "Dictation")
+    }
+
+    private func recognize(_ wav: URL, in directory: URL, title: String) async throws -> Transcript {
+        guard let runner = executable(command), let weights = model.file else { throw Scribe.Failure.said("Local transcription tools unavailable") }
+        let output = directory.appending(path: "transcript")
+        var arguments = ["-m", weights.path, "-f", wav.path, "-otxt", "-of", output.path]
+        if model.engine == .whisper { arguments += ["-l", "auto"] }
+        let log = directory.appending(path: "engine.log")
+        try Data().write(to: log)
+        let diagnostics = try FileHandle(forWritingTo: log)
+        defer { try? diagnostics.close() }
+        do {
+            try await LocalSpeechProcess().run(runner, arguments, failure: "Could not transcribe with the selected model file", diagnostics: diagnostics)
+        } catch let error as Scribe.Failure {
+            // whisper.cpp may abort when Metal cannot allocate a buffer, even though this model fits on the CPU.
+            let reader = try FileHandle(forReadingFrom: log)
+            defer { try? reader.close() }
+            let end = try reader.seekToEnd()
+            try reader.seek(toOffset: end > 16384 ? end - 16384 : 0)
+            let tail = String(decoding: try reader.read(upToCount: 16384) ?? Data(), as: UTF8.self).lowercased()
+            guard tail.contains("failed to allocate metal buffer") || tail.contains("ggml_metal_buffer_init: error: failed to allocate") else { throw error }
+            try Task.checkCancellation()
+            try await LocalSpeechProcess().run(runner, arguments + ["-ng"], failure: "Could not transcribe with the selected model file")
+        }
+        let text = try String(contentsOf: output.appendingPathExtension("txt"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        try Task.checkCancellation()
+        return Transcript(title: title, fullText: text, turns: [])
+    }
+}
+
+/// Wait for the actual exit even on STOP, so cleanup cannot race a child still writing a temporary file.
+final class LocalSpeechProcess: @unchecked Sendable {
+    private let process = Process()
+    private let lock = NSLock()
+    private var cancelled = false
+
+    func run(_ executable: URL, _ arguments: [String], failure: String, diagnostics: FileHandle = .nullDevice) async throws {
+        let status: Int32 = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.withLock {
+                    guard !cancelled else { return continuation.resume(throwing: CancellationError()) }
+                    process.executableURL = executable
+                    process.arguments = arguments
+                    process.standardInput = FileHandle.nullDevice
+                    process.standardOutput = FileHandle.nullDevice
+                    process.standardError = diagnostics
+                    process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
+                    do { try process.run() } catch { continuation.resume(throwing: Scribe.Failure.said(failure)) }
+                }
+            }
+        } onCancel: {
+            self.lock.withLock {
+                self.cancelled = true
+                if self.process.isRunning { self.process.terminate() }
+            }
+        }
+        try Task.checkCancellation()
+        guard status == 0 else { throw Scribe.Failure.said(failure) }
+    }
+}

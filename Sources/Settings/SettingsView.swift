@@ -1,22 +1,41 @@
 import SwiftUI
 
-/// The settings window. On top, a drawing of the open panel that follows the switches as they change.
-/// Under it, two panes: what the panel shows and what macOS allows on the left, how things behave on the right.
+/// Settings shares the app's controllers and preferences across pages.
 struct SettingsView: View {
+    let transcribe: Transcribe
+    let dictation: Dictation
+    private enum Page: String, CaseIterable {
+        case notch = "Notch", speech = "Speech", recording = "Recording"
+        case snapping = "Window Snapping", hyperKey = "Hyper Key", shortcuts = "Shortcuts", system = "System"
+        var icon: String {
+            switch self {
+            case .notch: "macbook"
+            case .speech: "waveform"
+            case .recording: "video"
+            case .snapping: "rectangle.split.2x1"
+            case .hyperKey: "capslock"
+            case .shortcuts: "keyboard"
+            case .system: "gearshape"
+            }
+        }
+    }
+    @State private var page: Page = .notch
+    @State private var files = false
     @AppStorage(Prefs.hidden) private var offNames = ""   // the parts switched off, as saved: e.g. "CAM,FAN"; the panel reads the same value
     private var switchedOff: Set<String> { Prefs.switchedOff(offNames) }
     @AppStorage(Prefs.quality) private var quality = "BALANCED"   // the recorder reads these two when a recording is set up
     @AppStorage(Prefs.fps) private var fps = 60
-    @State private var login = LoginItem.on
+    @State private var login = false
+    @State private var loginNeedsApproval = false
+    @State private var loginChangeFailed = false
     @State private var setting: String?   // the tool whose shortcut is waiting for a key press
     @State private var keys: Any?         // the watcher for that key press
     @AppStorage(Prefs.hyper) private var hyper = false   // Caps Lock is wanted as a hyper key
-    @State private var flipped = false    // a switch that needs a permission was pressed in this window, so macOS may show its prompt
-    @State private var trouble: String?   // why the hyper key is wanted but not working yet
+    @State private var hyperReadiness = FeatureReadiness.pending
     @AppStorage(Prefs.swipe) private var swipe = false   // two-finger swipes on a title bar move the window
-    @State private var stuck: String?     // why swiping is wanted but not working yet
-    @State private var trackpad = Hardware.hasTrackpad   // swiping needs one
-    @State private var scribe = Scribe.program != nil    // TRANSCRIBE needs the Scribe app
+    @State private var swipeReadiness = FeatureReadiness.pending
+    @State private var trackpad = true
+    @State private var transcriptionIssue: String?
     @AppStorage(Prefs.paste) private var paste = true    // a dictation goes into the text box you are in, not only onto the clipboard
     @State private var locked = false     // pasting is wanted, but macOS has not allowed Notch to press keys yet
     @AppStorage(Prefs.hush) private var muteMac = true   // the Mac's own sound is switched off while you dictate
@@ -26,7 +45,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.effects) private var effects = true   // the app's own ticks and clicks
     @AppStorage(Prefs.incognito) private var incognito = false   // dictation and TEXT show nothing and make no sound
     @State private var looking = true     // the window is open, so what can change outside it is read again every second
-    @State private var states = SettingsView.permissionWords()   // where each permission stands, as the word the block shows
+    @State private var states: [Permissions.Kind: String] = [:]
     @State private var reported = false   // COPY REPORT was pressed since the window last came to the front
 
     // What Settings calls a part where that is not just its name (the parts are `Parts`), and each shortcut (`Hotkeys.tools`).
@@ -34,49 +53,24 @@ struct SettingsView: View {
     private let shortcutLabels = ["SHOT": "SCREENSHOT", "TEXT": "COPY TEXT", "REC": "RECORD", "DICT": "DICTATE"]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            title("PREVIEW")
-            SettingsPreview(switchedOff: switchedOff).padding(.horizontal, 8).padding(.bottom, 12)
-            HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 0) {
-                    gaugesAndTools
-                    rule
-                    permissions
-                    Spacer(minLength: 0)
-                    rule
-                    report
-                }
-                Rectangle().fill(unlit).frame(width: 0.5)
-                VStack(alignment: .leading, spacing: 0) {
-                    shortcuts
-                    rule
-                    windows
-                    rule
-                    dictation
-                    rule
-                    recording
-                    rule
-                    system
+        VStack(spacing: 0) {
+            Group {
+                if page == .hyperKey {
+                    KeyboardPreview(enabled: hyper, readiness: hyperReadiness)
+                } else {
+                    SettingsPreview(switchedOff: switchedOff)
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)   // the line between the panes is as tall as the taller pane, no taller
+            .padding(.horizontal, 14).padding(.top, 4)
+            hairline
+            pages
         }
-        .font(mono(12)).lineLimit(1)
-        .foregroundStyle(.white)   // on purpose, not only because the window is dark: QUALITY and FRAMES / SEC take it
-        .padding(EdgeInsets(top: 10, leading: 10, bottom: 14, trailing: 10))
-        .frame(width: 580)
+        .font(mono(12)).lineLimit(1).foregroundStyle(.white)
+        .tint(.gray)
+        .frame(width: 646, height: 548)
         .background(.black)
-        // While the hyper key is wanted but cannot start (no permission yet, or Hyperkey still running),
-        // say why and try again every second, so it comes on by itself the moment it can.
-        .task(id: hyper) { await retry { trouble = hyper ? Hyper.start(ask: $0) : nil; return trouble != nil } }
-        // The same for swiping on title bars.
-        .task(id: swipe) { await retry { stuck = swipe ? Swipe.start(ask: $0) : nil; return stuck != nil } }
-        // The same for pasting, which waits only for the permission.
-        .task(id: paste) { await retry { locked = paste && !Permissions.trusted(ask: $0); return locked } }
-        // And for hearing the Mac, whose question macOS puts up itself when the switch is pressed (`MacSound.ask`), never from here.
-        .task(id: hear) { await retry(asks: false) { _ in deaf = hear && MacSound.allowed() == false; return deaf } }
-        // While the window is open, what can change outside it is read again every second (`look`).
-        .task(id: looking) { await look() }
+        .task(id: looking ? page : nil) { if looking { await refresh(page) } }
+        .onAppear { looking = true }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             guard !(note.object is NSPanel) else { return }   // this window came to the front: every other window Notch puts up is a floating panel
             looking = true
@@ -86,9 +80,83 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in if setting != nil { listen(for: nil) } }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
             guard !(note.object is NSPanel) else { return }
+            looking = false
             if setting != nil { listen(for: nil) }
         }
-        .onDisappear { if setting != nil { listen(for: nil) } }
+        .onDisappear { looking = false; if setting != nil { listen(for: nil) } }
+    }
+
+    private var pages: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Page.allCases, id: \.self) { item in
+                    Button {
+                        if setting != nil { listen(for: nil) }
+                        page = item
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: item.icon).frame(width: 17)
+                            Text(item.rawValue).fixedSize(horizontal: true, vertical: false)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 8).frame(height: 35)
+                        .background(page == item ? unlit : .clear, in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(page == item ? .isSelected : [])
+                }
+                Spacer()
+            }
+            .padding(10).frame(width: 191)
+            Rectangle().fill(unlit).frame(width: 0.5)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text(page.rawValue).font(mono(21).weight(.semibold)).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if page == .hyperKey || page == .snapping {
+                        Toggle(page == .hyperKey ? "Enable Hyper Key" : "Enable window snapping",
+                               isOn: page == .hyperKey ? hyperBinding : swipeBinding)
+                            .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    }
+                }
+                .padding(.horizontal, 8)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        switch page {
+                        case .notch:
+                            gaugesAndTools
+                        case .speech:
+                            Picker("Speech source", selection: $files) {
+                                Text("Dictation").tag(false)
+                                Text("Files & links").tag(true)
+                            }
+                            .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 8).padding(.bottom, 16)
+                            if files { FileSpeechSettings(transcribe: transcribe) } else { dictationSettings }
+                        case .recording:
+                            recording
+                            rule
+                            caption(Text("RECORDINGS SAVE TO DESKTOP")).padding(.leading, 8)
+                        case .snapping:
+                            if looking { SnapGuide(enabled: swipe, readiness: swipeReadiness, hasTrackpad: trackpad) }
+                        case .hyperKey:
+                            HyperKeyGuide(enabled: hyper, readiness: hyperReadiness)
+                        case .shortcuts:
+                            shortcuts
+                        case .system:
+                            system
+                            rule
+                            permissions
+                            rule
+                            report
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .id(page)
+            }
+            .padding(.horizontal, 15).padding(.vertical, 12)
+        }
     }
 
     /// The top of the left pane: a switch for each part of the panel.
@@ -98,7 +166,9 @@ struct SettingsView: View {
         rule
         title("TOOLS")
         pairs(Parts.tools, glyph: true)
-        if !scribe { note(Text("TRANSCRIBE NEEDS THE SCRIBE APP"), lamp: false).padding(.bottom, 4) }   // without it the panel leaves TRANSCRIBE out
+        if !switchedOff.contains("SCRIBE"), let transcriptionIssue {
+            note(Text(transcriptionIssue), lamp: false).padding(.bottom, 4)
+        }
     }
 
     /// Where each permission stands, ON, OFF or NOT ASKED, and a way to its list in System Settings.
@@ -109,7 +179,7 @@ struct SettingsView: View {
             row { Permissions.openSettings(for: kind) } label: {
                 Text(kind.rawValue)
                 Spacer()
-                Text(states[kind] ?? "")
+                Text(states[kind] ?? "…")
             }
         }
     }
@@ -128,9 +198,8 @@ struct SettingsView: View {
         caption(Text(reported ? "ON THE CLIPBOARD · NOTHING SENT" : AppInfo.versionLine)).padding(.leading, 8).padding(.vertical, 5)
     }
 
-    /// A shortcut for each tool, and Caps Lock as a hyper key.
+    /// A shortcut for each tool.
     @ViewBuilder private var shortcuts: some View {
-        title("SHORTCUTS")
         // Press a row, then the new keys. While a row waits, the caption says what counts as keys.
         caption(Text(setting == nil ? "PRESS A ROW, THEN THE NEW KEYS" : "WITH ⌃⌥⇧⌘ · ESC KEEPS OLD")).padding(.leading, 8).padding(.bottom, 6)
         ForEach(Hotkeys.tools, id: \.self) { name in
@@ -142,74 +211,46 @@ struct SettingsView: View {
             // macOS refused these keys, so they do nothing; another row here may already have them.
             if Hotkeys.taken.contains(name) { note(Text("SHORTCUT TAKEN"), lamp: false) }
         }
-        // Caps Lock as a fifth modifier: with it held, a key counts as all four at once, shown as ⇪.
-        row(on: hyper) {
-            flipped = true
-            hyper.toggle()
-            if !hyper { Hyper.stop() }
-        } label: {
-            lamp(hyper)
-            Text("CAPS LOCK IS HYPER KEY")
-            Spacer()
-            Text("⇪")
-        }
-        if let trouble { note(Text(trouble)) }
     }
 
-    /// Moving windows by swiping on their title bars.
-    @ViewBuilder private var windows: some View {
-        title("WINDOWS")
-        // On a window's title bar: left and right for halves, up to fill, down to minimise, diagonals for quarters.
-        row(on: swipe) {
-            flipped = true
-            swipe.toggle()
-            if !swipe { Swipe.stop() }
-        } label: {
-            lamp(swipe)
-            Text("SWIPE TITLE BARS")
-            Spacer()
-            Text("2 FINGERS")
-        }
-        if !trackpad { note(Text("NEEDS A TRACKPAD")) } else if let stuck { note(Text(stuck)) }   // a mouse sends no swipes
+    private var hyperBinding: Binding<Bool> {
+        Binding(get: { hyper }, set: { enabled in
+            hyper = enabled
+            if enabled { hyperReadiness = FeatureReadiness(error: Hyper.start(ask: true)) }
+            else { Hyper.stop(); hyperReadiness = .pending }
+        })
+    }
+
+    private var swipeBinding: Binding<Bool> {
+        Binding(get: { swipe }, set: { enabled in
+            swipe = enabled
+            if enabled { swipeReadiness = FeatureReadiness(error: Swipe.start(ask: true)) }
+            else { Swipe.stop(); swipeReadiness = .pending }
+        })
     }
 
     /// Where a dictation goes, and what the Mac's sound does meanwhile.
-    @ViewBuilder private var dictation: some View {
-        title("DICTATION")
+    @ViewBuilder private var dictationSettings: some View {
+        DictationModelMenu(dictation: dictation)
         // Pasting is pressing Command-V for you. Switched off, the text still lands on the clipboard.
-        row(on: paste) {
-            flipped = true
+        switchRow("Paste into active field", on: paste) {
             paste.toggle()
-        } label: {
-            lamp(paste)
-            Text("PASTE INTO ACTIVE TEXT BOX")
+            locked = paste && !Permissions.trusted(ask: true)
         }
         if locked { note(Text("NEEDS ACCESSIBILITY PERMISSION")) }
-        row(on: muteMac) { muteMac.toggle() } label: {
-            lamp(muteMac)
-            Text("MUTE THE MAC WHILE DICTATING")
-        }
-        if hear { note(Text("NOT WHILE HEARING THE MAC")) }   // its sound has to stay on to be heard
-        // macOS's own voice processing: noise and the Mac's echo are taken out before the speech engine listens.
-        row(on: clean) { clean.toggle() } label: {
-            lamp(clean)
-            Text("REMOVE BACKGROUND NOISE")
-        }
-        // The other side of a call, or a video, is written down with what you say, and keeps playing.
-        // macOS asks for its permission when this is switched on, never in the middle of a call.
-        row(on: hear) {
+        switchRow("Mute the Mac while dictating", on: muteMac) { muteMac.toggle() }
+        if hear { note(Text("NOT WHILE HEARING THE MAC")) }
+        switchRow("Remove background noise", on: clean) { clean.toggle() }
+        switchRow("Include the Mac’s audio", on: hear) {
             hear.toggle()
-            if hear { Quiet.end(); MacSound.ask() } else { MacSound.stop() }   // switched off while dictating: the Mac stops being heard at once
-        } label: {
-            lamp(hear)
-            Text("HEAR THE MAC'S SOUND TOO")
+            if hear { Quiet.end(); MacSound.ask() } else { MacSound.stop() }
+            deaf = hear && MacSound.allowed() == false
         }
         if deaf { note(Text("NEEDS SYSTEM AUDIO PERMISSION")) }
     }
 
     /// How a recording is made: its quality and frames a second.
     @ViewBuilder private var recording: some View {
-        title("RECORDING")
         // SMALL is the smallest file, SHARP the cleanest picture.
         choice("QUALITY", ["SMALL", "BALANCED", "SHARP"], quality) { quality = $0 }
         choice("FRAMES / SEC", ["30", "60"], "\(fps)") { fps = Int($0) ?? 60 }
@@ -217,14 +258,27 @@ struct SettingsView: View {
 
     /// Starting at login, the app's own sounds, INCOGNITO, and quitting.
     @ViewBuilder private var system: some View {
-        title("SYSTEM")
         // Only a copy in an Applications folder is opened at login (`LoginItem`).
-        row(on: login) { login = LoginItem.set(!login) } label: {
-            lamp(login)
+        row(on: login || loginNeedsApproval) {
+            let requested = !(login || loginNeedsApproval)
+            _ = LoginItem.set(requested)
+            refreshLogin()
+            loginChangeFailed = requested != login && !loginNeedsApproval
+        } label: {
+            lamp(login || loginNeedsApproval)
             Text("START AT LOGIN")
         }
-        if !AppInfo.inApplications { note(Text("MOVE TO APPLICATIONS FIRST")) }
-        row(on: effects) { effects.toggle() } label: {
+        .disabled(!AppInfo.inApplications && !login && !loginNeedsApproval)
+        if loginNeedsApproval {
+            row { LoginItem.openSettings() } label: {
+                Label("Approve in Login Items…", systemImage: "arrow.up.right.square")
+            }
+        } else if !AppInfo.inApplications && !login { note(Text("MOVE TO APPLICATIONS FIRST")) }
+        else if loginChangeFailed { note(Text("MACOS COULD NOT CHANGE THE LOGIN ITEM")) }
+        row(on: effects) {
+            effects.toggle()
+            if effects { Sound.prepare() }
+        } label: {
             lamp(effects)
             Text("SOUND EFFECTS")
         }
@@ -237,6 +291,14 @@ struct SettingsView: View {
             Text("DICTATE · TEXT")
         }
         row { NSApp.terminate(nil) } label: { Text("QUIT \(AppInfo.name.uppercased())") }
+    }
+
+    private func switchRow(_ label: String, on: Bool, change: @escaping () -> Void) -> some View {
+        Toggle(isOn: Binding(get: { on }, set: { next in if next != on { change() } })) {
+            Text(label).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch).controlSize(.small)
+        .padding(.horizontal, 8).padding(.vertical, 7)
     }
 
     private func title(_ text: String) -> some View { heading(text).padding(.leading, 8).padding(.bottom, 6) }
@@ -262,7 +324,7 @@ struct SettingsView: View {
         return row(on: shown) {
             var off = switchedOff
             if off.remove(name) == nil { off.insert(name) }
-            withAnimation(spring) { offNames = off.sorted().joined(separator: ",") }   // the preview rearranges the way the panel does
+            withAnimation(spring) { offNames = off.sorted().joined(separator: ",") }
         } label: {
             lamp(shown)
             if glyph { Glyph(name: name) }
@@ -297,10 +359,14 @@ struct SettingsView: View {
                         Text(option).font(mono(11)).tracking(1)
                             .padding(.leading, 8).padding(.trailing, 7).padding(.vertical, 3)   // tracking adds a point after the last letter
                     }
-                    .overlay(alignment: .leading) { if option != options[0] { Rectangle().fill(.white).frame(width: 0.5) } }
+                    .overlay(alignment: .leading) {
+                        if option != options[0] { Rectangle().fill(.white).frame(width: 0.5).allowsHitTesting(false) }
+                    }
                 }
             }
-            .overlay { Outline() }
+            .overlay { Outline().allowsHitTesting(false) }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(title)
         }
         .padding(.horizontal, 8).padding(.vertical, 3)
     }
@@ -309,34 +375,67 @@ struct SettingsView: View {
     /// Control, Option, Shift or Command, so plain keys are ignored; Esc cancels.
     /// With nil it stops waiting and puts the stored shortcuts back to work.
     private func listen(for tool: String?) {
-        keys.map(NSEvent.removeMonitor)
-        keys = nil
-        setting = tool
+        endShortcutCapture()
         guard let tool else { return Hotkeys.apply() }
+        guard let window = NSApp.keyWindow, !(window is NSPanel) else {
+            return Hotkeys.apply()
+        }
+        setting = tool
         Hotkeys.clear()   // or pressing a current shortcut would run its tool instead of being read here
-        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak window] event in
+            guard let window, window.isKeyWindow, event.window === window else { return event }
             let cancelled = event.keyCode == EventCodes.escape
             guard cancelled || !event.modifierFlags.intersection([.control, .option, .shift, .command]).isEmpty else { return nil }
-            if !cancelled { Hotkeys.save(tool, from: event) }
-            listen(for: nil)
+            endShortcutCapture()
+            if cancelled { Hotkeys.apply() } else { Hotkeys.save(tool, from: event) }
             return nil
         }
     }
 
-    /// Reads again, every second while the window is open, what can change outside it: a permission given or taken in
-    /// System Settings, a trackpad plugged in or out, the Scribe app installed. It stops when the window closes, and starts again when the window
-    /// comes back to the front. Away from the main thread: macOS can take a tenth of a second to answer for all five
-    /// permissions.
-    private func look() async {
+    private func endShortcutCapture() {
+        keys.map(NSEvent.removeMonitor)
+        keys = nil
+        setting = nil
+    }
+
+    /// Retry enabled features while Settings is visible. Only the page displaying a system value polls for it.
+    private func refresh(_ visiblePage: Page) async {
         while looking, !Task.isCancelled {
-            (states, trackpad, scribe) = await Task.detached { (SettingsView.permissionWords(), Hardware.hasTrackpad, Scribe.program != nil) }.value
-            guard isOpen else { looking = false; return }
-            // The hyper key or swiping switched on but not running, as after the `Watchdog` switched them off when macOS
-            // took Accessibility away: tried again, so each comes back by itself once it can, and its note says why not.
-            if hyper, !Hyper.running { trouble = Hyper.start(ask: false) }
-            if swipe, !Swipe.running { stuck = Swipe.start(ask: false) }
-            try? await Task.sleep(for: .seconds(1))
+            if hyper { hyperReadiness = Hyper.running ? .active : FeatureReadiness(error: Hyper.start(ask: false)) }
+            if swipe { swipeReadiness = Swipe.running ? .active : FeatureReadiness(error: Swipe.start(ask: false)) }
+            switch visiblePage {
+            case .system:
+                let words = await Task.detached(priority: .utility) { Self.permissionWords() }.value
+                guard !Task.isCancelled else { return }
+                states = words
+                refreshLogin()
+            case .snapping:
+                let connected = await Task.detached(priority: .utility) { Hardware.hasTrackpad }.value
+                guard !Task.isCancelled else { return }
+                trackpad = connected
+            case .speech where !files:
+                let checkAudio = hear
+                let denied = await Task.detached(priority: .utility) { checkAudio && MacSound.allowed() == false }.value
+                guard !Task.isCancelled else { return }
+                deaf = hear && denied
+                locked = paste && !Permissions.trusted()
+            case .notch where !switchedOff.contains("SCRIBE"):
+                let model = transcribe.model
+                let issue = await Task.detached(priority: .utility) { model.provider.setupIssue }.value
+                guard !Task.isCancelled else { return }
+                if transcribe.model == model { transcriptionIssue = issue }
+            default: break
+            }
+            do { try await Task.sleep(for: .seconds(1)) } catch { return }
         }
+    }
+
+    private func refreshLogin() {
+        let status = LoginItem.status
+        let enabled = status == .enabled
+        if enabled != login { loginChangeFailed = false }
+        login = enabled
+        loginNeedsApproval = status == .requiresApproval
     }
 
     /// Where each permission stands now, as the word the block shows: ON, OFF, NOT ASKED, or UNKNOWN. Asks nothing.
@@ -344,17 +443,4 @@ struct SettingsView: View {
         Dictionary(uniqueKeysWithValues: Permissions.Kind.allCases.map { ($0, Permissions.word(Permissions.state(of: $0))) })
     }
 
-    /// Whether the window is open. Of the windows Notch puts up, Settings alone is not a floating panel (FloatingPanel.swift).
-    private var isOpen: Bool { NSApp?.windows.contains { $0.isVisible && !($0 is NSPanel) } == true }
-
-    /// Tries again every second while a switch is on but cannot work yet, so it comes on by itself the moment it can.
-    /// `fails` tries once, keeps why it failed for the small print, and says whether it failed. It is told whether macOS
-    /// may show its prompt (`flipped`); a failed try uses that up, so the prompt shows once per press. A switch that
-    /// never asks (`asks: false`) leaves it for the others.
-    private func retry(asks: Bool = true, _ fails: (_ ask: Bool) -> Bool) async {
-        while fails(flipped) {
-            if asks { flipped = false }
-            try? await Task.sleep(for: .seconds(1))
-        }
-    }
 }

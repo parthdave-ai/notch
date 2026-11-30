@@ -1,74 +1,111 @@
 import SwiftUI
 
-/// A drawing of the top of the MacBook's display with the panel open under the notch. It shows only
-/// the parts that are switched on, with made-up readings. The panel is drawn narrower than life so
-/// the menu bar stays readable on both sides.
+/// A close-up of the top of a MacBook display. Example readings share the panel's rendering
+/// and follow the saved switches without starting sensors or running tools from the preview.
 struct SettingsPreview: View {
-    let switchedOff: Set<String>   // the parts switched off in Settings
-    // Made-up readings for each gauge, by its name: the label the panel shows (FAN / SWAP shows SWAP), the number, the segments lit.
-    private let sample = ["MEM": ("MEM", "63", 6), "CPU": ("CPU", "27", 3), "TEMP": ("TEMP", "48", 5), "FAN": ("SWAP", "1.3", 2), "BAT": ("BAT", "100", 10)]
+    let switchedOff: Set<String>
+
+    private static let scale: CGFloat = 0.72
+    private static let menuHeight: CGFloat = 23
+    private static let displayHeight: CGFloat = 128
+    private static let wallpaper = NSImage(named: "PreviewCoast")
+    private static let samples: [(part: String, label: String, value: Double, unit: String, fill: Double, decimals: Int)] = [
+        ("MEM", "MEM", 63, "%", 0.63, 0),
+        ("CPU", "CPU", 27, "%", 0.27, 0),
+        ("TEMP", "TEMP", 48, "°C", 0.48, 0),
+        ("FAN", "SWAP", 1.3, "GB", 1.3 / 8, 1),
+        ("BAT", "BAT", 100, "%", 1, 0)
+    ]
+    private static let toolNames = ["DICT": "DICTATE", "SCRIBE": "TRANSCRIBE", "CAM": "MIRROR", "TOP": "FREE"]
 
     var body: some View {
-        let gauges = Parts.gauges.filter { !switchedOff.contains($0) }.compactMap { sample[$0] }
-        let keys = Parts.tools.filter { !switchedOff.contains($0) } + ["SET"]
-        let screen = UnevenRoundedRectangle(topLeadingRadius: 7, topTrailingRadius: 7)
-        let lid = UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16)
-
-        ZStack(alignment: .top) {
-            // The menu bar, as tall as the notch.
-            HStack(spacing: 10) {
-                Text("Finder").fontWeight(.medium)
-                Text("File")
-                Spacer()
-                Rectangle().strokeBorder(lineWidth: 1).frame(width: 17, height: 8)
-                    .overlay(alignment: .leading) { Rectangle().frame(width: 10, height: 4).padding(.leading, 2) }   // a battery
-                Text("9:41")
-            }
-            .font(.system(size: 11)).foregroundStyle(gray)
-            .padding(.horizontal, 12).frame(height: 24).background(.white.opacity(0.05))
-
-            // The panel, hanging from the top edge.
-            VStack(spacing: 0) {
-                Color.clear.frame(height: 24)
-                if gauges.isEmpty {
-                    caption(Text("NO GAUGES")).padding(.bottom, 8)
-                } else {
-                    HStack(spacing: 10) {
-                        ForEach(gauges, id: \.0) { label, value, lit in
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text(label).font(mono(11)).tracking(1.5).foregroundStyle(gray)
-                                Text(value).font(mono(15))
-                                HStack(spacing: 1) {
-                                    ForEach(0..<10, id: \.self) { i in Rectangle().fill(i < lit ? .white : unlit) }
-                                }
-                                .frame(height: 5).padding(.top, 4)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    .padding(EdgeInsets(top: 3, leading: 12, bottom: 10, trailing: 12))
+        let glass = UnevenRoundedRectangle(topLeadingRadius: 10, topTrailingRadius: 10)
+        let lid = UnevenRoundedRectangle(topLeadingRadius: 18, topTrailingRadius: 18)
+        GeometryReader { proxy in
+            ZStack(alignment: .top) {
+                if let wallpaper = Self.wallpaper {
+                    Image(nsImage: wallpaper)
+                        .resizable().aspectRatio(contentMode: .fill)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped().accessibilityHidden(true)
                 }
-                Rectangle().fill(unlit).frame(height: 0.5)
-                HStack(spacing: 0) {
-                    ForEach(keys, id: \.self) { name in
-                        Glyph(name: name).scaleEffect(0.8)
-                            .frame(maxWidth: .infinity).frame(height: 26)
-                            .overlay(alignment: .trailing) { if name != "SET" { Rectangle().fill(unlit).frame(width: 0.5) } }
-                    }
-                }
+                menuBar
+                panel
+                    .frame(width: panelWidth).fixedSize(horizontal: true, vertical: true)
+                    .scaleEffect(Self.scale, anchor: .top)
+                    .frame(width: panelWidth * Self.scale, height: proxy.size.height, alignment: .top)
+                lens
             }
-            .frame(width: 320)
-            .background(.black)
-            .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 11, bottomTrailingRadius: 11))
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
         }
-        .frame(maxWidth: .infinity).frame(height: 150, alignment: .top)
-        .background(unlit)   // the screen, lit
-        .clipShape(screen)
-        .padding(EdgeInsets(top: 9, leading: 9, bottom: 0, trailing: 9))   // the bezel around it
-        .background(.black)
-        .overlay(alignment: .top) { Circle().strokeBorder(unlit, lineWidth: 1).frame(width: 5, height: 5).padding(.top, 2) }   // the camera
+        .frame(height: Self.displayHeight)
+        .background(unlit)
+        .clipShape(glass)
+        .padding(EdgeInsets(top: 6, leading: 6, bottom: 0, trailing: 6))
+        .background(Color(white: 0.025))
         .clipShape(lid)
-        .overlay { lid.strokeBorder(unlit, lineWidth: 1) }
+        .overlay {
+            lid.strokeBorder(LinearGradient(colors: [Color(white: 0.42), Color(white: 0.16), Color(white: 0.24)],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                .allowsHitTesting(false)
+        }
         .foregroundStyle(.white)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("MacBook notch preview")
+    }
+
+    private var menuBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "apple.logo")
+            Text("Finder").fontWeight(.semibold)
+            Text("File")
+            Text("Edit")
+            Spacer(minLength: 0)
+            Image(systemName: "wifi")
+            Image(systemName: "battery.100percent")
+            Text("9:41")
+        }
+        .font(.system(size: 10)).foregroundStyle(.white)
+        .padding(.horizontal, 12).frame(height: Self.menuHeight)
+        .background(.black.opacity(0.42))
+        .accessibilityHidden(true)
+    }
+
+    private var lens: some View {
+        ZStack {
+            Circle().fill(Color(white: 0.065))
+            Circle().fill(Color(red: 0.065, green: 0.085, blue: 0.11)).frame(width: 4, height: 4)
+            Circle().fill(.white.opacity(0.18)).frame(width: 1.3, height: 1.3).offset(x: -0.6, y: -0.8)
+        }
+        .frame(width: 6, height: 6).frame(height: Self.menuHeight)
+        .allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private var panel: some View {
+        let keys = Parts.tools.filter { !switchedOff.contains($0) } + ["SET"]
+        return VStack(spacing: 0) {
+            Color.clear.frame(height: Self.menuHeight / Self.scale)
+            HStack(spacing: 16) {
+                ForEach(Self.samples.indices, id: \.self) { i in
+                    let sample = Self.samples[i]
+                    if !switchedOff.contains(sample.part) {
+                        GaugeView(label: sample.label, value: sample.value, unit: sample.unit, fill: sample.fill,
+                                  color: .white, column: i, live: true, decimals: sample.decimals)
+                    }
+                }
+            }
+            .padding(EdgeInsets(top: 6, leading: 18, bottom: 14, trailing: 18))
+            hairline
+            HStack(spacing: 0) {
+                ForEach(keys, id: \.self) { name in
+                    Cell(name: Self.toolNames[name] ?? name, share: panelWidth / CGFloat(keys.count),
+                         last: name == "SET", action: nil) {
+                        Glyph(name: name)
+                    }
+                }
+            }
+        }
+        .background(.black)
+        .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 14, bottomTrailingRadius: 14))
     }
 }

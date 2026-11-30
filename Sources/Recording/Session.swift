@@ -19,6 +19,7 @@ import AVFoundation
     private let strip = NSPanel(floating: .zero, level: .strip)
     private unowned let tools: Tools
     private var ready: Task<Recorder?, Never>?   // the recorder watching the screen with the current options
+    private var preparation = 0
     private var recorder: Recorder?              // that recorder, once it is writing the file
     private var meter: Task<Void, Never>?
     private var clicks: Any?                     // the watch on mouse clicks, while recording
@@ -81,18 +82,26 @@ import AVFoundation
     /// nothing left to wait for. It takes about 0.1 s; a recorder made for earlier options is let go first.
     private func prepare() {
         let before = ready, mic = switchedOn.contains("MIC"), sound = switchedOn.contains("SOUND")
+        preparation += 1
+        let revision = preparation
         ready = Task {
             _ = await before?.value?.stop()
+            guard revision == preparation, tools.owns(self) else { return nil }
             do {
+                let content = try await SCShareableContent.current
+                guard revision == preparation, tools.owns(self) else { return nil }
                 let recorder = Recorder()
                 // The stage is the one Notch window kept in the picture. The screens are listed here, now that it is up.
-                try await recorder.prepare(region, in: try await SCShareableContent.current, keeping: [stage.windowNumber], mic: mic, sound: sound) { [weak session = self] in
+                try await recorder.prepare(region, in: content, keeping: [stage.windowNumber], mic: mic, sound: sound) { [weak session = self] in
                     // The system ended the capture: finish the file anyway, or take the options down.
-                    guard let session else { return }
-                    if session.started == nil { session.tools.cancel() } else { Task { await session.tools.stop() } }
+                    guard let session, revision == session.preparation, session.tools.owns(session) else { return }
+                    if session.started == nil { session.tools.cancel() } else {
+                        Task { if session.tools.owns(session) { await session.tools.stop() } }
+                    }
                 }
                 return recorder
             } catch {
+                guard revision == preparation, tools.owns(self) else { return nil }
                 // In the Mac's log too, unless Screen Recording was refused: that is the person's choice.
                 if (error as? SCStreamError)?.code != .userDeclined { Log.failed(.recording, "a recording could not watch the screen", error: error) }
                 tools.fail(.rec, error)
@@ -112,7 +121,6 @@ import AVFoundation
                 MainActor.assumeIsolated { stage.mark(at: NSEvent.mouseLocation) }   // these always arrive on the main thread
             }
         }
-        let metered = switchedOn.contains("MIC") || switchedOn.contains("SOUND")
         meter = Task {
             guard let recorder = await ready?.value, !Task.isCancelled else { return }   // it failed, and has said so; or STOP came first
             do { try recorder.start(to: url) } catch {
@@ -120,10 +128,17 @@ import AVFoundation
                 return tools.fail(.rec, error)
             }
             self.recorder = recorder
-            // 30 times a second: jump up to a louder sound at once, fall back slowly after it.
+            startMeter(recorder)
+        }
+    }
+
+    private func startMeter(_ recorder: Recorder) {
+        guard switchedOn.contains("MIC") || switchedOn.contains("SOUND") else { return }
+        meter = Task {
+            // Jump up to a louder sound at once and fall back slowly after it.
             // Loudness is shown the way ears hear it: every 6 dB quieter is one eighth of the block less.
             // Not dictation's scale (Loudness, -50 to -10 dB), on purpose: this one is full only at the loudest sound a file can hold, that one for loud speech.
-            while metered, (try? await Task.sleep(for: .milliseconds(33))) != nil {
+            while (try? await Task.sleep(for: .milliseconds(33))) != nil {
                 let heard = max(0, 1 + log10(Double(recorder.loudest())) * 20 / 48)
                 let shown = max(heard, loudness - 0.04)
                 if shown != loudness { loudness = shown }
@@ -157,16 +172,21 @@ import AVFoundation
             self.started = started + Date().timeIntervalSince(paused)
             self.paused = nil
             recorder.resume()
+            _ = recorder.loudest()   // exclude samples metered while paused
+            startMeter(recorder)
         } else {
             paused = Date()
             recorder.pause()
+            meter?.cancel()
+            loudness = 0
         }
         frame.paused = paused != nil
     }
 
     /// Takes everything off the screen and finishes the file. Returns nil if nothing was recorded.
     func end() async -> URL? {
-        Sound.heldBack = false
+        preparation += 1
+        Sound.heldBack = tools.recording != nil
         meter?.cancel()
         clicks.map(NSEvent.removeMonitor)
         clicks = nil

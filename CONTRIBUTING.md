@@ -1,6 +1,6 @@
 # Contributing to Notch
 
-Notch is small on purpose: one Mac app of about 3.6 MB, plain Swift built by one script, no outside code and no
+Notch is small on purpose: one native Mac app, plain Swift built by one script, no outside code and no
 network code. Nothing it does leaves the Mac. These rules keep it that way.
 
 - Security problems: do not open an issue. See [SECURITY.md](SECURITY.md).
@@ -43,10 +43,7 @@ name, icon and bundle id.
   named in the pull request. Nothing from GPL projects.
 - **Mixed pull requests:** a fix, a rename and a reformat together. Split them.
 
-One part leans on another program. TRANSCRIBE starts Scribe, a separate app the user installs, once for each
-recording, and reads what it prints (`Sources/Transcribe/Scribe.swift`). Fetching a link and turning speech into text
-are Scribe's work. Nothing of Scribe's is copied in or linked, and the code here still holds no network code:
-`scripts/rules.sh` checks that as before. Keep it so: a change that fetches anything itself will not be accepted.
+Scribe runs as a separate process for recordings and links. Local Whisper and Parakeet models use a compatible command-line decoder. The user installs these providers separately. Keep network access out of Notch itself. `scripts/rules.sh` checks the app and its source.
 
 ## Build and run
 
@@ -59,8 +56,7 @@ newer.
 open "Notch.app"
 ```
 
-- `./build.sh install` builds, then moves the app into /Applications in place of the copy there and opens it, so the
-  Mac holds one Notch and the copy macOS opens at login is the one just built.
+- `./build.sh install` builds and verifies the app, stages the replacement in Applications, and opens the installed copy.
 - Start it with `open`, never the binary inside it. Otherwise macOS gives the permissions to Terminal.
 - Your build has the same bundle id as a downloaded copy, `local.notch`, so it shares that copy's settings and permissions.
 - A build made on your own Mac opens without the warning a downloaded copy gets.
@@ -145,7 +141,7 @@ The pull request template asks for each of these.
 
 ## Review
 
-The maintainer, @WHATDOESTHEFOXSAY2U, reviews every pull request, and CI must pass. Anything a user sees or hears gets the
+The maintainer, @parthdave-ai, reviews every pull request, and CI must pass. Anything a user sees or hears gets the
 `design` label and needs the maintainer's yes. A no is about fit, not about you.
 
 A contribution is published under the project's license, [MIT](LICENSE). There is no agreement to sign.

@@ -38,7 +38,6 @@ enum Watchdog {
 
     private static func check() {
         guard Hyper.remapped || Swipe.running, !allowed() else { return }
-        watching = false
         Hyper.stop()
         Swipe.stop()
         Log.failed(.keys, "Accessibility permission was removed, so the hyper key and swiping were switched off")

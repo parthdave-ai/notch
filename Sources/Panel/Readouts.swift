@@ -15,7 +15,6 @@ struct Readouts: View {
     let tools: Tools
     let dictation: Dictation
     let transcribe: Transcribe
-    let colors: [String: Color]   // the warning colour of each gauge that has one, by its name
     let switchedOff: Set<String>   // the parts switched off in Settings
     @State private var live = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion   // flips on appear, so numbers count up and bars fill; already on when the system reduces motion
     @State private var mirror = false    // resets when the panel closes, which also stops the camera
@@ -23,7 +22,7 @@ struct Readouts: View {
     @State private var scribing = false  // TRANSCRIBE was pressed: the panel shows its choices; it resets when the panel closes
 
     /// Whether `part` is on the panel: switched on in Settings, and possible on this Mac now (`Stats.missing`).
-    private func shows(_ part: String) -> Bool { !switchedOff.contains(part) && !stats.missing.contains(part) }
+    private func shows(_ part: String) -> Bool { !switchedOff.contains(part) && stats.available(part) }
 
     var body: some View {
         Group {
@@ -32,11 +31,14 @@ struct Readouts: View {
         .frame(width: panelWidth)
         .foregroundStyle(.white)
         .onAppear { live = true }
+        .onChange(of: freeing) { _, visible in stats.setMemoryListVisible(visible) }
+        .onDisappear { stats.setMemoryListVisible(false) }
     }
 
     /// The panel as it opens: the gauges, the mirror under them, the line, the function bar.
     private var readings: some View {
-        VStack(spacing: 0) {
+        let colors = stats.colors
+        return VStack(spacing: 0) {
             VStack(spacing: 12) {
                 if Parts.gauges.contains(where: shows) {
                     HStack(spacing: 16) {
@@ -67,13 +69,21 @@ struct Readouts: View {
     /// it turns the bar into the list of the heaviest apps, and pressing one of those force-quits it.
     @ViewBuilder private var bar: some View {
         // An even share of the bar. A cell whose name is wider than that widens while the pointer is on it (`Cell`).
-        let share = panelWidth / CGFloat(freeing ? stats.apps.count + 1 : Parts.tools.filter(shows).count + 1)
+        let share = panelWidth / CGFloat(freeing ? max(1, stats.apps.count) + 1 : Parts.tools.filter(shows).count + 1)
         HStack(spacing: 0) {
             if freeing {
+                if stats.apps.isEmpty {
+                    Text(stats.hasAppReadings ? "No app memory readings" : "Reading app memory…")
+                        .font(mono(11)).foregroundStyle(gray).frame(maxWidth: .infinity)
+                }
                 ForEach(stats.apps, id: \.app.processIdentifier) { item in
-                    let name = (item.app.localizedName ?? "").split(separator: " ").last ?? ""
-                    let line = "\(name.uppercased().prefix(7)) \(String(format: "%.1f", item.gb))"
+                    let appName = item.app.localizedName ?? item.app.bundleURL?.deletingPathExtension().lastPathComponent ?? "PID \(item.app.processIdentifier)"
+                    let name = appName.split(separator: " ").last ?? ""
+                    let amount = String(format: "%.1f", item.gb)
+                    let line = "\(name.uppercased().prefix(7)) \(amount)"
                     Cell(name: line, share: share) { stats.quit(item.app) } rest: { Text(line).font(mono(11)).tracking(1) }
+                        .accessibilityLabel("Force quit \(appName), \(amount) GB")
+                        .help("Force quit \(appName) · \(amount) GB")
                 }
                 Cell(name: "BACK", share: share, last: true) { freeing = false } rest: { Glyph(name: "TOP") }
             } else {
@@ -96,7 +106,6 @@ struct Readouts: View {
                 // TRANSCRIBE turns the panel into PASTE LINK and CHOOSE FILE, or tells what is needed if Scribe is not installed yet.
                 if shows("SCRIBE") {
                     Cell(name: "TRANSCRIBE", share: share) {
-                        guard Scribe.program != nil else { return tools.say("TRANSCRIBE NEEDS THE SCRIBE APP") }
                         withAnimation(spring) { scribing = true }
                     } rest: { Glyph(name: "SCRIBE") }
                 }
@@ -112,20 +121,29 @@ struct Readouts: View {
 /// gives way to its name; it fires on mouse-down. Every cell but the last draws the line to its right.
 /// The cells share the bar evenly. A name too wide for its share (TRANSCRIBE, in a full bar) gets the room it needs
 /// while the pointer is on its cell, and the other cells share what is left.
-private struct Cell<Rest: View>: View {
+struct Cell<Rest: View>: View {
     let name: String
     let share: CGFloat   // an even share of the bar's width, in points
     var last = false
-    let action: () -> Void
+    let action: (() -> Void)?   // nil in the Settings preview, which only demonstrates hovering
     @ViewBuilder let rest: Rest
     @State private var hot = false
 
     var body: some View {
+        if let action { face.key($hot, action: action).accessibilityLabel(name) }
+        else {
+            face.onHover { hot = $0 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(name)
+        }
+    }
+
+    private var face: some View {
         // The name's width is counting, the font being monospaced: each letter and the 2pt after it, the 2pt before
         // the first, and 4pt clear on each side.
         let needed = CGFloat(name.count) * (letter + 2) + 2 + 8
         let wide = hot && needed > share ? needed : nil
-        ZStack {
+        return ZStack {
             if hot {
                 Text(name).font(mono(11)).tracking(2).padding(.leading, 2).lineLimit(1)   // 2pt on the left balances the tracking after the last letter
             } else {
@@ -137,7 +155,6 @@ private struct Cell<Rest: View>: View {
         .background(hot ? .white : .clear)
         .overlay(alignment: .trailing) { if !last { Rectangle().fill(unlit).frame(width: 0.5) } }
         .contentShape(Rectangle())
-        .key($hot, action: action)
     }
 }
 
@@ -145,18 +162,19 @@ private struct Cell<Rest: View>: View {
 private let letter = ("0" as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)]).width
 
 /// One column: label, number, ten-segment bar.
-private struct GaugeView: View {
+struct GaugeView: View {
     let label: String, value: Double, unit: String, fill: Double, color: Color, column: Int, live: Bool
     var decimals = 0
 
     var body: some View {
         let shown = live ? value : 0
-        let lit = live ? Int((fill * 10).rounded()) : 0
+        let lit = live && fill.isFinite ? Int((min(1, max(0, fill)) * 10).rounded()) : 0
+        let number = String(format: "%.\(decimals)f", shown)
 
         VStack(alignment: .leading, spacing: 0) {
             heading(label)
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(String(format: "%.\(decimals)f", shown)).font(mono(20))
+                Text(number).font(mono(20))
                     .contentTransition(.numericText(value: shown))
                     .animation(.easeOut(duration: 0.3), value: live)   // count up once on open; later updates are instant
                 Text(unit).font(mono(11)).foregroundStyle(gray)
@@ -170,5 +188,17 @@ private struct GaugeView: View {
             .frame(height: 8).padding(.top, 6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue("\(number) \(unit)")
+    }
+}
+
+extension Stats {
+    var colors: [String: Color] {
+        let low = charging ? 0 : 100 - (battery ?? 100)
+        var colors = ["MEM": warning(Double(pressure), 2, 4), "CPU": warning(cpu, 70, 90), "BAT": warning(low, 80, 90)]
+        colors["TEMP"] = temp.map { warning($0, 80, 95) }
+        return colors
     }
 }

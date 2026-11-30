@@ -1,8 +1,15 @@
 import ApplicationServices
+import QuartzCore
 
 /// Questions to another app through Accessibility.
 /// The caller gives every element its time limit before asking it anything.
 extension AXUIElement {
+    var windowNumber: CGWindowID? {
+        guard let numbering = PrivateCalls.windowNumber else { return nil }
+        var id = CGWindowID(0)
+        return numbering(self, &id) == .success && id != kCGNullWindowID ? id : nil
+    }
+
     /// The value of `name`, or nil if the app did not give one.
     func value(_ name: String) -> CFTypeRef? {
         var value: CFTypeRef?
@@ -52,9 +59,28 @@ extension AXUIElement {
     }
 
     /// Whether this is a text box: a text field, a text area or a combo box, or anything whose selected text can be
-    /// changed. Both are asked every time, the role first.
+    /// changed. Standard text roles need only one question.
     var isTextBox: Bool {
         let role = string(kAXRoleAttribute) ?? ""
-        return settable(kAXSelectedTextAttribute) || [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role)
+        return [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) || settable(kAXSelectedTextAttribute)
+    }
+}
+
+extension Target {
+    /// Prefer an exact WindowServer ID. With an unavailable ID, only an unambiguous frame match is usable.
+    func window(in candidates: [AXUIElement], limit: Float, by deadline: Double = .infinity) -> AXUIElement? {
+        var fallback: AXUIElement?
+        var ambiguous = false
+        for candidate in candidates {
+            guard CACurrentMediaTime() < deadline else { return nil }
+            AXUIElementSetMessagingTimeout(candidate, limit)
+            if let id = candidate.windowNumber {
+                if id == number { return candidate }
+            } else if matches(number: nil, frame: candidate.frame) {
+                if let fallback, !CFEqual(fallback, candidate) { ambiguous = true }
+                else { fallback = candidate }
+            }
+        }
+        return ambiguous ? nil : fallback
     }
 }

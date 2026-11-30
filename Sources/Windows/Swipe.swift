@@ -2,8 +2,7 @@ import AppKit
 
 /// Moves windows with the trackpad. Put the pointer on a window's title bar and swipe with two fingers:
 /// left or right for that half of the screen, up to fill it, down to minimise, diagonally for a quarter.
-/// While the fingers are down the pointer becomes a small picture of the screen with the chosen part
-/// lit; change direction and the picture follows. Lifting the fingers moves the window.
+/// While the fingers are down a dashed outline follows the chosen destination. Lifting commits the placement.
 /// Resting on "fill" and then going further up asks for the Mac's own full screen, and pinching the fingers
 /// together on a title bar closes the window.
 enum Swipe {
@@ -41,7 +40,7 @@ enum Swipe {
     private static var asked = 0
     private static var giving: Gesture?
     private static var posted = 0.0
-    private static let mark: Int64 = 0x4E6F_7463   // "Notc"
+    private static var replayMarkers = GestureReplay()
     private static let gestureKind = CGEventField(rawValue: 110)!
     private static let reach = SwipeMath.reach
 
@@ -72,7 +71,7 @@ enum Swipe {
     static func stop() {
         tap.map { CGEvent.tapEnable(tap: $0, enable: false) }
         onTap { reset() }
-        Pointer.show(nil, at: .zero)
+        Pointer.hide()
         EventTap.syncActivity(active: Hyper.running)
     }
 
@@ -109,7 +108,12 @@ enum Swipe {
             }
             return event
         }
-        if event.getIntegerValueField(.eventSourceUserData) == mark || event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) { return event }
+        let marker = event.getIntegerValueField(.eventSourceUserData)
+        if GestureReplay.isMarked(marker) {
+            if replayMarkers.crossed(marker) { giving = nil }
+            return event
+        }
+        if event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(getpid()) { return event }
         if type == .leftMouseDown {
             Bars.mouseDown(at: event.location, modified: !event.flags.isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate, .maskShift]))
             return event
@@ -135,8 +139,8 @@ enum Swipe {
             if touch || CACurrentMediaTime() - posted > 0.25 {
                 giving = nil
             } else {
-                post(event)
-                if glide == EventCodes.glideEnd || phase == EventCodes.scrollCancelled { giving = nil }
+                guard let copy = event.copy() else { return event }
+                post(copy)
                 return nil
             }
         }
@@ -224,9 +228,8 @@ enum Swipe {
         held = []
     }
 
-    private static func post(_ event: CGEvent) {
-        guard let copy = event.copy() else { return }
-        copy.setIntegerValueField(.eventSourceUserData, value: mark)
+    private static func post(_ copy: CGEvent) {
+        copy.setIntegerValueField(.eventSourceUserData, value: replayMarkers.next())
         posted = CACurrentMediaTime()
         replay.async { copy.post(tap: .cghidEventTap) }
     }
@@ -274,14 +277,22 @@ enum Swipe {
         if place == .full { Bars.remember(target, at: anchor, since: lifted) }
         shown = false
         DispatchQueue.main.async {
-            if wasShown { Pointer.finish(place) }
-            if let place { Windows.send(target, to: place, pointer: pointer, room: Windows.room(at: pointer, fallback: target.frame), lifted: lifted) }
+            let display = Windows.displayBounds(at: pointer, fallback: target.frame)
+            if let place { Windows.send(target, to: place, pointer: pointer, room: display.room, lifted: lifted) }
+            if wasShown { Pointer.finish(place, source: target.frame, display: display) }
         }
     }
 
     private static func hide() {
         shown = false
-        DispatchQueue.main.async { Pointer.show(nil, at: .zero) }
+        DispatchQueue.main.async { Pointer.hide() }
+    }
+
+    private static func preview(_ place: Place?) {
+        guard let target = window else { return }
+        shown = true
+        let point = anchor
+        DispatchQueue.main.async { Pointer.show(place, source: target.frame, at: point) }
     }
 
     private static func move(_ event: CGEvent) {
@@ -308,13 +319,9 @@ enum Swipe {
         if now != pick {
             pick = now
             Knock.knock(twice: now?.whole == true)
-            let at = shown ? nil : anchor
-            shown = true
-            DispatchQueue.main.async { Pointer.show(.some(now), at: at) }
+            preview(now)
         } else if !shown, hypot(travel.x, travel.y) >= SwipeMath.previewReach {
-            shown = true
-            let startPoint = anchor
-            DispatchQueue.main.async { Pointer.show(.some(nil), at: startPoint) }
+            preview(nil)
         }
     }
 
@@ -329,8 +336,8 @@ enum Swipe {
             if phase == .began || CACurrentMediaTime() - posted > 0.25 {
                 giving = nil
             } else {
-                post(event)
-                if phase == .ended || phase == .cancelled { giving = nil }
+                guard let copy = event.copy() else { return event }
+                post(copy)
                 return nil
             }
         }
@@ -346,13 +353,9 @@ enum Swipe {
             if now != pick {
                 pick = now
                 Knock.knock(twice: now?.whole == true)
-                let at = shown ? nil : anchor
-                shown = true
-                DispatchQueue.main.async { Pointer.show(.some(now), at: at) }
+                preview(now)
             } else if !shown, squeeze <= SwipeMath.pinchPreview {
-                shown = true
-                let startPoint = anchor
-                DispatchQueue.main.async { Pointer.show(.some(nil), at: startPoint) }
+                preview(nil)
             }
         } else if phase == .ended || phase == .cancelled {
             pinching = false

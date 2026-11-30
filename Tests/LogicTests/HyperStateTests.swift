@@ -22,6 +22,36 @@ private let keyA: Int64 = 0
     #expect(state.handle(type: .keyDown, keyCode: keyA, f18KeyCode: f18, now: 2.4) == .pass)
 }
 
+@Test func holdWatchUsesLastHardwareRepeatAndExpiresSilentHolds() {
+    var state = HyperState()
+    _ = state.handle(type: .keyDown, keyCode: f18, f18KeyCode: f18, now: 0)
+    _ = state.handle(type: .keyDown, keyCode: f18, f18KeyCode: f18, now: 3)
+    state.expireHold(now: 4.1, secureInput: false)
+    #expect(state.held)
+    state.expireHold(now: 6.6, secureInput: false)
+    #expect(!state.held)
+    _ = state.handle(type: .keyDown, keyCode: f18, f18KeyCode: f18, now: 7)
+    state.expireHold(now: 7.1, secureInput: true)
+    #expect(!state.held)
+}
+
+@Test func restoringHyperKeyRespectsExistingAndExternallyEditedMappings() throws {
+    let destination = "HIDKeyboardModifierMappingDst"
+    let source = CapsLockMapping.source
+    let capsToEscape = [source: CapsLockMapping.caps, destination: 0x7_0000_0029]
+    let capsToControl = [source: CapsLockMapping.caps, destination: 0x7_0000_00E0]
+    let other = [source: 0x7_0000_00E6, destination: 0x7_0000_00E7]
+
+    #expect(CapsLockMapping.enabling(in: [other, CapsLockMapping.hyper]) == nil)
+    let edit = try #require(CapsLockMapping.enabling(in: [other, capsToEscape]))
+    #expect(edit.original == [capsToEscape])
+    #expect(edit.updated == [other, CapsLockMapping.hyper])
+    #expect(CapsLockMapping.restoring(edit.original, in: edit.updated) == [other, capsToEscape])
+    #expect(CapsLockMapping.restoring(edit.original, in: [other, capsToControl]) == nil)
+    #expect(CapsLockMapping.restoring(edit.original, in: edit.updated + [capsToControl]) == [other, capsToControl])
+    #expect(CapsLockMapping.restoring([], in: edit.updated) == [other])
+}
+
 @Test func secureInputAndContinuousTypingRecoverFromMissedF18KeyUp() {
     var state = HyperState()
     // Caps Lock pressed, then a shortcut opens a password field (Secure Input turns on and eats F18 keyUp).

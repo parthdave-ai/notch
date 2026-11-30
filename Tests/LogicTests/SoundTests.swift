@@ -50,3 +50,42 @@ func eachSoundStartsAndEndsInSilence(_ sound: Sound) {
     let signs = Sound.press.wave.samples.filter { $0 != 0 }.map { $0 > 0 }
     #expect(abs(zip(signs, signs.dropFirst()).filter { $0 != $1 }.count - 60) <= 2)
 }
+
+@Test(arguments: Place.allCases)
+func snapCuesAreShortStereoClipsWithQuietEdges(_ place: Place) {
+    let wave = SnapSound.wave(for: place)
+    #expect(wave.number(at: 4, size: 4) == wave.count - 8)
+    #expect(wave.number(at: 22, size: 2) == 2)
+    #expect(wave.number(at: 24, size: 4) == PCM16.sampleRate)
+    #expect(wave.number(at: 28, size: 4) == PCM16.sampleRate * 4)
+    #expect(wave.number(at: 32, size: 2) == 4)
+    #expect(wave.number(at: 40, size: 4) == wave.count - 44)
+    let samples = wave.samples
+    #expect(samples.prefix(2).allSatisfy { $0 == 0 })
+    #expect(samples.suffix(2).allSatisfy { $0 == 0 })
+    let peak = samples.map { abs(Int($0)) }.max() ?? 0
+    #expect((2000...9500).contains(peak))
+    #expect((0.09...0.22).contains(Double(samples.count) / Double(2 * PCM16.sampleRate)))
+}
+
+@Test func snapDirectionIsAudibleInStereoAndMono() {
+    var mono = Set<[Int]>()
+    for place in Place.allCases {
+        let samples = SnapSound.wave(for: place).samples
+        var leftPower = 0.0, rightPower = 0.0
+        var mix = [Int]()
+        for index in stride(from: 0, to: samples.count, by: 2) {
+            let left = Double(samples[index]), right = Double(samples[index + 1])
+            leftPower += left * left
+            rightPower += right * right
+            mix.append(Int(left + right))
+        }
+        switch place {
+        case .left, .topLeft, .lowLeft: #expect(leftPower > 1.6 * rightPower)
+        case .right, .topRight, .lowRight: #expect(rightPower > 1.6 * leftPower)
+        default: #expect(leftPower == rightPower)
+        }
+        mono.insert(mix)
+    }
+    #expect(mono.count == Place.allCases.count)
+}

@@ -56,7 +56,11 @@ enum Knock {
             guard let opened = actuator else { return false }
             let result = actuate(opened, actuation, 0, strength, length)
             if result == 0 { return true }
-            if result == notFound || result == badArgument { return false }   // the actuator is fine; the request is not
+            if result == notFound || result == badArgument {
+                drop()
+                retryAfter = .now() + 2
+                return false
+            }
             // Still playing the last pulse: once more, 12 ms later. Otherwise, and after the third try, it is let go of and
             // opened afresh: any other answer means it went stale, after the Mac slept or the trackpad reconnected.
             if result == stillPlaying && attempt < 2 { usleep(12_000) } else { drop() }
@@ -72,12 +76,12 @@ enum Knock {
         queue.async {
             // A knock that waited behind others is late, and a late knock feels wrong: it is skipped.
             guard DispatchTime.now().uptimeNanoseconds - asked.uptimeNanoseconds < 60_000_000 else { return }
-            for _ in 0..<(twice ? 2 : 1) {
+            for index in 0..<(twice ? 2 : 1) {
+                if index > 0 { usleep(30_000) }   // leave space between the two pulses
                 guard send() else {
                     DispatchQueue.main.async { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
                     return
                 }
-                usleep(30_000)   // the trackpad plays one pulse every 22 to 36 ms
             }
             uses += 1
             let mine = uses

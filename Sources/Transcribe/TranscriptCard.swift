@@ -24,7 +24,7 @@ struct TranscriptCard: View {
 
     /// Slides a card in for `files`, in place of any transcript's card still up.
     static func show(_ files: [URL], title: String, folder: URL, text: String?, words: Int, say: @escaping (String) -> Void) {
-        guard !Card.isCompressing else { say("SAVED TO DESKTOP"); return }
+        guard !Card.isBusy else { say("SAVED TO DESKTOP"); return }
         guard let screen = Hardware.notchedScreen ?? NSScreen.screens.first else { return }
         Card.dismissIfIdle()
         Restart.dismiss()
@@ -47,19 +47,27 @@ struct TranscriptCard: View {
             HStack(spacing: 0) {
                 if let text {
                     CardKey { Clipboard.put(text, incognito: false); say("COPIED " + Transcript.count(words, "WORD")) } label: { name("COPY") }
-                    if let first = files.first { CardKey { NSWorkspace.shared.open(first) } label: { name("OPEN") } }
+                    if let first = files.first {
+                        CardKey { if !NSWorkspace.shared.open(first) { say("COULD NOT OPEN TRANSCRIPT") } } label: { name("OPEN") }
+                    }
                 }
                 CardKey { NSWorkspace.shared.activateFileViewerSelecting(files) } label: { name("SHOW") }
                 // To the Trash, so they can be put back. Red under the pointer, as on a shot's card.
                 CardKey(fill: red, width: 40, last: true) {
                     let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0].standardizedFileURL
-                    files.forEach { try? FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+                    do {
+                        for file in files where FileManager.default.fileExists(atPath: file.path) {
+                            try FileManager.default.trashItem(at: file, resultingItemURL: nil)
+                        }
+                    } catch { say("COULD NOT MOVE TRANSCRIPT TO TRASH"); return }
                     if folder.standardizedFileURL != desktop,
                        (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty == true {
                         try? FileManager.default.trashItem(at: folder, resultingItemURL: nil)
                     }
                     leave()
                 } label: { Glyph(name: "X") }
+                .help(files.count == 1 ? "Move transcript to Trash" : "Move transcripts to Trash")
+                .accessibilityLabel(files.count == 1 ? "Move transcript to Trash" : "Move transcripts to Trash")
             }
             .frame(height: 34)
         }

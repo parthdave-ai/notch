@@ -1,9 +1,17 @@
 import AppKit
 
+enum SnapAppearance {
+    static let settleDuration = 0.18
+    static let radius: CGFloat = 6
+    static let lineWidth: CGFloat = 1.5
+    static let dash: [CGFloat] = [5, 3]
+    static let fillOpacity = 0.08
+}
+
 /// Where a swipe can send a window. Each place is a rectangle inside a screen one unit wide and one
 /// unit tall, measured from the top left; minimising has no rectangle of its own, only a picture.
 /// Two more are not places at all: `full` is the Mac's own full screen, and `close` closes the window.
-enum Place {
+enum Place: CaseIterable {
     case left, right, fill, minimize, topLeft, topRight, lowLeft, lowRight, full, close
 
     /// A desktop placement can use the first readable frame after a native exit. The later readback
@@ -29,6 +37,14 @@ enum Place {
         case .lowLeft: CGRect(x: 0, y: 0.5, width: 0.5, height: 0.5)
         case .lowRight: CGRect(x: 0.5, y: 0.5, width: 0.5, height: 0.5)
         }
+    }
+
+    /// Round the shared edges once in screen coordinates, including on displays with negative origins.
+    func frame(in room: CGRect) -> CGRect {
+        let unit = self.unit
+        func x(_ part: CGFloat) -> CGFloat { (room.minX + part * room.width).rounded() }
+        func y(_ part: CGFloat) -> CGFloat { (room.minY + part * room.height).rounded() }
+        return CGRect(x: x(unit.minX), y: y(unit.minY), width: x(unit.maxX) - x(unit.minX), height: y(unit.maxY) - y(unit.minY))
     }
 
     /// What the picture lights up in. Everything that only moves the window is white. The three things the

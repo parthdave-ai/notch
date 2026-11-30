@@ -31,6 +31,10 @@ struct HyperState {
         lastF18 = 0
     }
 
+    mutating func expireHold(now: Double, secureInput: Bool) {
+        if held, secureInput || now - lastF18 > Self.maxIdleHold { reset() }
+    }
+
     /// Decides what to do for one keyboard tap event.
     /// `secureInput` reflects `IsSecureEventInputEnabled()`: while Secure Input is active, macOS withholds
     /// keyUps from event taps, so `held` is never latched across a secure field.
@@ -64,13 +68,7 @@ struct HyperState {
             }
             return .swallow
         }
-        if held {
-            if now - lastF18 > HyperState.maxIdleHold {
-                reset()
-                return .pass
-            }
-            return .addHyper
-        }
-        return .pass
+        expireHold(now: now, secureInput: false)
+        return held ? .addHyper : .pass
     }
 }

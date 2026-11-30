@@ -5,6 +5,26 @@ import Testing
 // Layout.swift: which windows are the title bar, toolbar or tabs of a window in the Mac's full screen,
 // strict top-section eligibility rules, and polar swipe math.
 
+@Test func nativeScrollingResumesAfterItsLastBufferedSampleCrossesTheTap() {
+    var replay = GestureReplay()
+    let begin = replay.next(), changed = replay.next()
+    #expect(GestureReplay.isMarked(begin))
+    #expect(!GestureReplay.isMarked(0))
+    let early = replay.crossed(begin)
+    #expect(!early)
+    // A physical sample arrived before the last replayed sample, so it joined the same prefix.
+    let extra = replay.next()
+    let overtaken = replay.crossed(changed)
+    #expect(!overtaken)
+    let drained = replay.crossed(extra)
+    let duplicate = replay.crossed(extra)
+    #expect(drained && !duplicate)
+    let nextGesture = replay.next()
+    let old = replay.crossed(extra)
+    let settled = replay.crossed(nextGesture)
+    #expect(!old && settled)
+}
+
 /// A window as wide as the screen, from `top` down, `height` tall.
 func across(_ top: CGFloat, _ height: CGFloat) -> CGRect { CGRect(x: 0, y: top, width: 1512, height: height) }
 
@@ -194,6 +214,17 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
     #expect(entry.target(at: CGPoint(x: 60, y: 318), now: 10.1, frontApp: 10) == nil)
     #expect(entry.target(at: button, now: 12, frontApp: 10) == nil)
     #expect(entry.target(at: button, now: 10.1, frontApp: 11) == nil)
+}
+
+@Test func stackedWindowsMustKeepTheirIdentityFromSwipeThroughPlacement() {
+    let frame = CGRect(x: 120, y: 64, width: 820, height: 640)
+    var source = Target(app: 12, number: 42, frame: frame, fullScreen: false, filled: false)
+    #expect(source.matches(number: 42, frame: nil))
+    #expect(!source.matches(number: 43, frame: frame))
+    #expect(source.matches(number: nil, frame: frame))
+    #expect(!source.matches(number: nil, frame: frame.offsetBy(dx: 0, dy: 640)))
+    source.followingEntry = true
+    #expect(!source.matches(number: nil, frame: frame))
 }
 
 @Test func onlySidewaysTravelClaimsAFullScreenFollowUp() {

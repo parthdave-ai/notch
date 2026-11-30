@@ -74,6 +74,7 @@ class FirstClickHost<Content: View>: NSHostingView<Content> {
             let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.check() }
             }
+            timer.tolerance = 0.016
             RunLoop.main.add(timer, forMode: .common)
             watch = timer
         } else {
@@ -110,12 +111,16 @@ final class NotchHost<Content: View>: FirstClickHost<Content> {
     }
 
     private func rebuildTrackingArea() {
-        if let area { removeTrackingArea(area) }
-        guard bounds.width > 0, bounds.height > 0 else { return }
+        guard bounds.width > 0, bounds.height > 0 else {
+            if let area { removeTrackingArea(area); self.area = nil }
+            return
+        }
         let expanded = hover.panel != hover.notch && hover.panel != .zero
         let width = min(bounds.width, expanded ? hover.panel.width + 8 : max(60, hover.notch.width - 6))
         let height = min(bounds.height, expanded ? hover.panel.height + 4 : max(24, hover.notch.height))
         let rect = CGRect(x: (bounds.width - width) / 2, y: isFlipped ? 0 : bounds.height - height, width: width, height: height)
+        guard area?.rect != rect else { return }
+        if let area { removeTrackingArea(area) }
         let next = NSTrackingArea(rect: rect, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways], owner: self, userInfo: [notchHoverTag: true])
         addTrackingArea(next)
         area = next

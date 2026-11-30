@@ -3,6 +3,43 @@ import CoreGraphics
 /// One run of recognised text and its box (0...1 of the picture, origin bottom-left).
 typealias Run = (text: String, box: CGRect)
 
+/// Compare the two Vision readers over each detected vertical band. Prefix sums keep dense tables from
+/// rescanning and recounting every recognised word for every band.
+func readingShares(spotted: [(letters: Int, box: CGRect)], recognised: [Run]) -> [Double] {
+    struct RowCounts {
+        let heights: [CGFloat]
+        let prefix: [Int]
+
+        init(_ rows: [(height: CGFloat, count: Int)]) {
+            let sorted = rows.sorted { $0.height < $1.height }
+            heights = sorted.map(\.height)
+            var sums = [0]
+            for row in sorted { sums.append(sums[sums.count - 1] + row.count) }
+            prefix = sums
+        }
+
+        private func firstIndex(where matches: (CGFloat) -> Bool) -> Int {
+            var lower = 0, upper = heights.count
+            while lower < upper {
+                let middle = lower + (upper - lower) / 2
+                if matches(heights[middle]) { upper = middle } else { lower = middle + 1 }
+            }
+            return lower
+        }
+
+        func total(in band: CGRect) -> Int {
+            guard band.height > 0 else { return 0 }
+            return prefix[firstIndex { $0 >= band.maxY }] - prefix[firstIndex { $0 > band.minY }]
+        }
+    }
+    let seen = RowCounts(spotted.map { ($0.box.midY, $0.letters) })
+    let read = RowCounts(recognised.map { ($0.box.midY, letters($0.text)) })
+    return spotted.compactMap { item in
+        let count = seen.total(in: item.box)
+        return count < 4 ? nil : Double(read.total(in: item.box)) / Double(count)
+    }
+}
+
 /// One line as text. Each run is placed at its column, measured in that run's own letter width from `edge`,
 /// so code keeps its indentation and tables their gaps.
 func text(of line: [Run], from edge: CGFloat) -> String {

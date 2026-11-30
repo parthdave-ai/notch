@@ -94,7 +94,7 @@ enum Preset: String, CaseIterable {
 
     /// Where the smaller copy of `file` goes: next to it, under the same name with "small" added, as REC's card
     /// names its copy. A name already `taken` is left alone: the copy is numbered instead.
-    static func target(for file: URL, taken: (URL) -> Bool) -> URL {
+    static func target(for file: URL, taken: (URL) -> Bool = { _ in false }) -> URL {
         let folder = file.deletingLastPathComponent(), name = file.deletingPathExtension().lastPathComponent
         var target = folder.appendingPathComponent(name + " small.mp4"), number = 2
         while taken(target) {

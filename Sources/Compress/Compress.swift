@@ -16,7 +16,7 @@ enum Compress {
     }
 
     /// A video opened for reading: its tracks, and what the copy has to know of its picture.
-    private struct Film {
+    struct Film {
         let asset: AVURLAsset
         let video: AVAssetTrack
         let voices: [AVAssetTrack]
@@ -47,23 +47,30 @@ enum Compress {
         var facts: Facts { Facts(seconds: length.seconds, size: size, sound: !voices.isEmpty) }
     }
 
-    /// The length, the picture's size and whether there is sound, of the video at `source`. Throws for a file the Mac
-    /// cannot read as a video.
-    static func facts(of source: URL) async throws -> Facts { try await Film(source).facts }
-
-    /// Writes the smaller copy of `source` to `target`. `progress` hears, ten times a second and on the
-    /// main thread, how far along it is (0 to 1). Cancelling the task stops the work and removes the unfinished file.
-    static func run(_ source: URL, to target: URL, as preset: Preset = .balanced, progress: @escaping @MainActor (Double) -> Void) async throws {
+    /// Encode privately on the destination volume. Only a finished, smaller movie receives a visible filename.
+    static func run(_ source: URL, beside location: URL, as preset: Preset = .balanced,
+                    progress: @escaping @MainActor (Double) -> Void) async throws -> (file: URL, bytes: Int)? {
+        try Task.checkCancellation()
         let film = try await Film(source)
         let plan = preset.plan(size: film.size, seconds: film.length.seconds, sound: !film.voices.isEmpty)
-        try await write(film, plan, to: target, piece: nil, progress: progress)
+        let fm = FileManager.default
+        let folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: location, create: true)
+        defer { try? fm.removeItem(at: folder) }
+        let staged = folder.appending(path: "movie.mp4")
+        try await write(film, plan, to: staged, piece: nil, progress: progress)
+        try Task.checkCancellation()
+        guard let size = try staged.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0,
+              let original = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize else { throw CocoaError(.fileReadCorruptFile) }
+        guard size < original else { return nil }
+        let file = try RecordingCopy.publish(staged, as: Preset.target(for: location))
+        return (file, size)
     }
 
     /// What the copy of `source` will weigh, in bytes, without making it. A preset with a fixed number of bits is
     /// plain arithmetic. For the others, a few short pieces spread over the video are compressed for real, pictures
     /// only, into the temporary folder, and the whole is worked out from what they weigh (`Preset.estimate`).
-    static func estimate(_ source: URL, as preset: Preset) async throws -> Int {
-        let film = try await Film(source)
+    static func estimate(_ film: Film, as preset: Preset) async throws -> Int {
+        try Task.checkCancellation()
         let seconds = film.length.seconds, sound = !film.voices.isEmpty
         let plan = preset.plan(size: film.size, seconds: seconds, sound: sound)
         if let bits = plan.bits { return Preset.weight(bits: bits, seconds: seconds, sound: sound) }
@@ -134,7 +141,6 @@ enum Compress {
             AVVideoCompressionPropertiesKey: press,
         ]
         if let colour = film.colour { written[AVVideoColorPropertiesKey] = deep ? colour : plain }
-        try? FileManager.default.removeItem(at: target)
         let writer = try AVAssetWriter(outputURL: target, fileType: .mp4)
         let picture = AVAssetWriterInput(mediaType: .video, outputSettings: written)
         picture.transform = film.turn
@@ -146,13 +152,14 @@ enum Compress {
             ])
         }
         // Asking for a provider or a receiver is also what adds the track to the reader or the writer.
-        let pictures = reader.outputProvider(for: frames), into = writer.inputReceiver(for: picture)
-        let sounds = mix.map(reader.outputProvider), onto = track.map(writer.inputReceiver)
+        let pictures = reader.outputProvider(for: frames), into = try writer.checkedReceiver(for: picture)
+        let sounds = mix.map(reader.outputProvider), onto = try track.map { try writer.checkedReceiver(for: $0) }
 
         let start = piece?.start ?? .zero, length = (piece?.duration ?? film.length).seconds
         // With a limit on pictures a second, one that comes sooner than this after the last one kept is left out:
         // 60 a second become 30, and 50 become 25.
         let gap = plan.rate.map { 1 / $0 - 0.004 }
+        try Task.checkCancellation()
         try reader.start()
         try writer.start()
         writer.startSession(atSourceTime: start)
@@ -185,15 +192,23 @@ enum Compress {
                         onto.finish()
                     }
                 }
-                try await both.waitForAll()
+                do {
+                    while try await both.next() != nil {}
+                } catch {
+                    // One failed track must release the other if it is suspended on reader or writer backpressure.
+                    both.cancelAll()
+                    reader.cancelReading()
+                    writer.cancelWriting()
+                    throw error
+                }
             }
             await writer.finishWriting()
-            if let error = writer.error ?? reader.error { throw error }
+            try Task.checkCancellation()
+            guard writer.status == .completed, reader.status != .failed else { throw writer.error ?? reader.error ?? AVError(.unknown) }
             await progress(1)
         } catch {
-            reader.cancelReading()
-            writer.cancelWriting()
-            try? FileManager.default.removeItem(at: target)
+            if reader.status == .reading { reader.cancelReading() }
+            if writer.status == .writing { writer.cancelWriting() }
             throw error
         }
     }

@@ -4,8 +4,12 @@ import ServiceManagement
 /// Applications folder can have it, since one in Downloads or on a disk image may move or go. Switching it off works
 /// from anywhere.
 enum LoginItem {
+    static var status: SMAppService.Status { SMAppService.mainApp.status }
+
     /// Whether macOS opens the app at login now.
-    static var on: Bool { SMAppService.mainApp.status == .enabled }
+    static var on: Bool { status == .enabled }
+
+    static func openSettings() { SMAppService.openSystemSettingsLoginItems() }
 
     /// Switches it on or off, and says whether it is on afterwards. A copy outside Applications is never added.
     static func set(_ on: Bool) -> Bool {

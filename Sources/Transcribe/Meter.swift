@@ -17,22 +17,24 @@ struct Meter: View {
 
     static let wing: CGFloat = 120                 // how far the strip reaches past the notch on each side: room for TRANSCRIBING
     private static let under: CGFloat = 43         // what hangs under the notch: the segments and the name, or the STOP key
+    private var stripHeight: CGFloat { Meter.under + (working.modelName == nil ? 0 : 16) }
     private static let pitch: CGFloat = 8          // a segment and the gap after it: 6 and 2 points, as in a gauge
 
     var body: some View {
         // As many segments as fit with at least 12 points clear on each side: 50 beside a 185-point notch, 2% each.
         let width = notch.width + 2 * Meter.wing
         let segments = Int((width - 2 * 12 + 2) / Meter.pitch)
-        let lit = Int(((working.fraction ?? 0) * Double(segments)).rounded())
+        let fraction = working.fraction.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil }
+        let lit = Int(((fraction ?? 0) * Double(segments)).rounded())
         let margin = stopping ? 18 : (width - (CGFloat(segments) * Meter.pitch - 2)) / 2   // the panel's margin while it is as wide as the panel
 
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 caption(Text(working.stage))
                 Spacer(minLength: 0)   // the notch itself is in here: nothing can be drawn on it
-                if let fraction = working.fraction {
+                if let fraction {
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text("\(Int(min(max(fraction, 0), 1) * 100))").font(mono(20))
+                        Text("\(Int(fraction * 100))").font(mono(20))
                         Text("%").foregroundStyle(gray)
                     }
                 }
@@ -43,7 +45,7 @@ struct Meter: View {
             if stopping {
                 Text(halt).tracking(2).padding(.leading, 2)   // 2pt on the left balances the tracking after the last letter
                     .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity).frame(height: Meter.under)
+                    .frame(maxWidth: .infinity).frame(height: stripHeight)
                     .background(.white)
             } else {
                 VStack(spacing: 0) {
@@ -60,9 +62,14 @@ struct Meter: View {
                         if working.count > 1 { caption(Text("\(working.number) / \(working.count)")).fixedSize() }
                     }
                     .padding(.top, 8).padding(.horizontal, margin)
+                    if let name = working.modelName {
+                        Text(name).foregroundStyle(gray).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, margin).padding(.top, 2)
+                            .accessibilityLabel("Transcription model " + name)
+                    }
                     Spacer(minLength: 0)
                 }
-                .frame(height: Meter.under)
+                .frame(height: stripHeight)
             }
         }
         .font(mono(11)).foregroundStyle(.white).lineLimit(1)
@@ -82,13 +89,16 @@ struct Meter: View {
         // pointer has left once, so that press, or a second one out of habit, can never stop what it started.
         .onAppear { armed = !pointerIsOn(width: width) }
         .onDisappear { stopping = false }
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: Text(halt)) { stop() }
     }
 
     /// Whether the pointer is on the strip, which hangs from the top middle of the screen the panel lives on.
     private func pointerIsOn(width: CGFloat) -> Bool {
         guard let screen = Hardware.notchedScreen ?? NSScreen.screens.first else { return false }
         let mouse = NSEvent.mouseLocation
-        return abs(mouse.x - screen.frame.midX) <= width / 2 && screen.frame.maxY - mouse.y <= notch.height + Meter.under
+        let depth = screen.frame.maxY - mouse.y
+        return abs(mouse.x - screen.frame.midX) <= width / 2 && depth >= 0 && depth <= notch.height + stripHeight
     }
 }
 

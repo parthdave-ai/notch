@@ -111,19 +111,24 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let now = CMClockGetTime(CMClockGetHostTimeClock())
         try queue.sync {
             let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-            let tracks = inputs.mapValues { writer.inputReceiver(for: $0) }
+            let tracks = try inputs.mapValues { try writer.checkedReceiver(for: $0) }
             try writer.start()
             writer.startSession(atSourceTime: now)
             self.writer = writer
             self.url = url
             self.tracks = tracks
             began = now
+            _ = opened()
         }
     }
 
     /// Stops taking pictures and sound until `resume`. The file skips the pause: it plays as if nothing were cut out.
     func pause() {
-        queue.sync { held = held ?? CMClockGetTime(CMClockGetHostTimeClock()) }
+        queue.sync {
+            guard held == nil else { return }
+            _ = opened()
+            held = CMClockGetTime(CMClockGetHostTimeClock())
+        }
     }
 
     /// Carries on after `pause`. As at START, the newest picture from before this moment opens what follows,
@@ -135,6 +140,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             gap = gap + (now - held)
             began = now
             self.held = nil
+            _ = opened()
         }
     }
 
@@ -156,7 +162,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             // Before START, and during a pause, only remember the picture. The same goes for a frame that was
             // still on its way when START was pressed, and for as long as the file has not taken its first picture.
             guard held == nil, sample.presentationTimeStamp >= began, opened() else { first = sample; return }
-        } else if type == metered, let data = sample.dataBuffer,
+        } else if held == nil, sample.presentationTimeStamp >= began, type == metered, let data = sample.dataBuffer,
                   sample.formatDescription?.audioStreamBasicDescription.map({ $0.mFormatFlags & kAudioFormatFlagIsFloat != 0 }) == true {
             // The sound arrives as plain 32-bit numbers between -1 and 1; the meter wants the largest.
             var length = 0, bytes: UnsafeMutablePointer<CChar>?, top: Float = 0
@@ -216,15 +222,17 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let (writer, rolled): (AVAssetWriter?, Bool) = queue.sync {
             defer { self.writer = nil; tracks = [:]; first = nil; began = .positiveInfinity; held = nil; gap = .zero }
             guard let writer = self.writer else { return (nil, false) }
-            _ = opened()   // nothing changed on screen since START: the file is that one picture
+            guard writer.status == .writing else { return (writer, false) }
+            if held == nil { _ = opened() }   // a picture cached during a pause belongs only in a resumed recording
             if rolling { writer.endSession(atSourceTime: (held ?? end) - gap) }   // keep the last frame on screen until the moment of stopping, or of the pause it stopped in
             tracks.values.forEach { $0.finish() }
             return (writer, rolling)
         }
         guard let writer else { return nil }
         guard rolled else {   // no picture ever arrived; cancelling also removes the empty file
-            writer.cancelWriting()
-            Log.failed(.recording, "a recording got no picture")
+            if writer.status == .writing { writer.cancelWriting() }
+            if let error = writer.error { Log.failed(.recording, "a recording's file could not be written", error: error) }
+            else { Log.failed(.recording, "a recording got no picture") }
             return nil
         }
         await writer.finishWriting()

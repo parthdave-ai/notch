@@ -9,6 +9,14 @@ struct Target {
     let fullScreen: Bool
     let filled: Bool   // a swipe up from a window filling the usable screen enters native full screen
     var followingEntry = false
+
+    /// An app may stack windows with identical bounds. A readable, different window number rules it out.
+    func matches(number other: CGWindowID?, frame candidate: @autoclosure () -> CGRect?) -> Bool {
+        if let other { return number == other }
+        guard !followingEntry, let candidate = candidate() else { return false }
+        return abs(frame.minX - candidate.minX) <= 8 && abs(frame.minY - candidate.minY) <= 8
+            && abs(frame.width - candidate.width) <= 8 && abs(frame.height - candidate.height) <= 8
+    }
 }
 
 /// One sideways follow-up at the spot where this window was sent into native full screen.
@@ -57,13 +65,13 @@ enum WindowList {
 
     /// The numbers of `app`'s windows on screen now, from the window server; the app itself is asked nothing.
     static func numbers(onScreenFor app: pid_t) -> [CGWindowID] {
-        read().filter { $0.app == app }.map(\.number)
+        read().compactMap { $0.app == app ? $0.number : nil }
     }
 
     /// Finds the frontmost snap candidate at the start of the gesture. Accessibility verifies the window afterward.
     static func target(at point: CGPoint, on screen: CGRect, fullScreen: Bool, in list: [Entry], ownApp: pid_t, cursorLevel: Int) -> Target? {
         guard screen.contains(point) else { return nil }
-        let windows = list.filter { $0.seen && $0.layer < cursorLevel }
+        let windows = list.lazy.filter { $0.seen && $0.layer < cursorLevel }
         let hit = windows.first {
             $0.frame.contains(point) && !($0.layer != 0 && ($0.app == ownApp || $0.frame == screen))
         }

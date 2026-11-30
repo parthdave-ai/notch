@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// What Scribe hands back for one recording, and the text file Notch makes of it: the same file Scribe itself writes.
@@ -25,25 +26,64 @@ struct Transcript: Decodable, Equatable {
     }
 
     /// How many words were heard. None means the recording holds no speech.
-    var words: Int { fullText.split(whereSeparator: \.isWhitespace).count }
+    var words: Int {
+        var count = 0, insideWord = false
+        for character in fullText {
+            if character.isWhitespace { insideWord = false }
+            else if !insideWord { count += 1; insideWord = true }
+        }
+        return count
+    }
 
     /// A file name made of a recording's title: no slash, colon or line break, 110 characters at most, never empty
     /// and never hidden (a name that starts with a full stop). As Scribe names its files.
     static func fileName(_ title: String) -> String {
-        let clean = String(title.map { "/:\\".contains($0) || $0.isNewline ? "-" : $0 })
-        let name = String(clean.trimmingCharacters(in: .whitespaces).prefix(110))
+        let clean = String(title.map { "/:\\".contains($0) || $0.isNewline || $0 == "\0" ? "-" : $0 })
+        var name = "", bytes = 0
+        for character in clean.trimmingCharacters(in: .whitespaces).prefix(110) {
+            let size = character.utf8.count
+            guard bytes + size <= 224 else { break }   // leave room for playlist numbers, duplicate suffixes and .txt
+            name.append(character)
+            bytes += size
+        }
         return name.isEmpty || name.hasPrefix(".") ? "Untitled" : name
     }
 
     /// Where `name` goes inside `folder`, as a `.txt` file: numbered (`name 2.txt`, `name 3.txt`) when a file of that
     /// name is already there, so an existing transcript on the Desktop is never overwritten.
-    static func target(in folder: URL, name: String, taken: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }) -> URL {
+    static func target(in folder: URL, name: String, taken: (URL) throws -> Bool = { FileManager.default.fileExists(atPath: $0.path) }) rethrows -> URL {
         var file = folder.appendingPathComponent(name + ".txt"), number = 2
-        while taken(file) {
+        while try taken(file) {
             file = folder.appendingPathComponent("\(name) \(number).txt")
             number += 1
         }
         return file
+    }
+
+    /// Build long texts and write them off the UI thread. A file appears only once its contents are complete.
+    func save(in folder: URL, prefix: String) async throws -> (file: URL, text: String, words: Int)? {
+        try Task.checkCancellation()
+        let count = words
+        guard count > 0 else { return nil }
+        let content = text, name = prefix + Self.fileName(title)
+        let data = Data(content.utf8)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let staging = folder.appendingPathComponent(".notch-" + UUID().uuidString)
+        try data.write(to: staging, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let file = try Self.target(in: folder, name: name) { candidate in
+            try Task.checkCancellation()
+            if renamex_np(staging.path, candidate.path, UInt32(RENAME_EXCL)) == 0 { return false }
+            let status = errno
+            if status == EEXIST { return true }
+            if status == ENOTSUP {
+                // Some external file systems lack exclusive renames. Still reserve the destination exclusively.
+                do { try data.write(to: candidate, options: .withoutOverwriting); return false }
+                catch let error as CocoaError where error.code == .fileWriteFileExists { return true }
+            }
+            throw POSIXError(POSIXErrorCode(rawValue: status) ?? .EIO)
+        }
+        return (file, content, count)
     }
 
     /// A folder as the card names it: "DESKTOP", "DOCUMENTS / SCRIBE". Inside the home folder it is the way from

@@ -11,9 +11,9 @@ enum PrivateCalls {
         library.flatMap { dlsym($0, name) }.map { unsafeBitCast($0, to: T.self) }
     }
 
-    // The window server, as yabai and Amethyst use it (Spaces, Pointer).
+    // The window server, as yabai and Amethyst use it (Spaces).
     /// Notch's own connection to the window server; the calls below take it first. Without it: no Space counts as
-    /// full screen, and the arrow stays visible during a swipe.
+    /// full screen.
     static let connection: (@convention(c) () -> Int32)? = find("_CGSDefaultConnection")
     /// The Space a display shows now. Without it: the Space in front is asked instead.
     static let displaySpace: (@convention(c) (Int32, CFString) -> UInt64)? = find("CGSManagedDisplayGetCurrentSpace")
@@ -21,9 +21,6 @@ enum PrivateCalls {
     static let activeSpace: (@convention(c) (Int32) -> UInt64)? = find("CGSGetActiveSpace")
     /// What kind of Space it is: 0 an ordinary desktop, 4 full screen. Without it: not full screen.
     static let spaceKind: (@convention(c) (Int32, UInt64) -> Int32)? = find("CGSSpaceGetType")
-    /// Sets something about a connection: Notch asks to hide the pointer while it is not the app in front
-    /// ("SetsCursorInBackground"). Without it: the arrow stays visible on top of the swipe's picture.
-    static let setConnectionProperty: (@convention(c) (Int32, Int32, CFString, CFTypeRef) -> Int32)? = find("CGSSetConnectionProperty")
 
     // Accessibility, as Rectangle, yabai, AeroSpace and AltTab use it (Windows).
     /// The window server's number for an app's window. Without it: windows are found by their frames.

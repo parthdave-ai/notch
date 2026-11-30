@@ -30,15 +30,16 @@ enum Link {
     static func isCollection(_ link: String) -> Bool {
         guard let parts = URLComponents(string: link), let host = parts.host?.lowercased() else { return false }
         let path = parts.path.lowercased()
-        if host.hasSuffix("youtube.com") { return path == "/playlist" || channelStarts.contains { path.hasPrefix($0) } }
-        if host.hasSuffix("soundcloud.com") { return path.contains("/sets/") }
+        if host == "youtube.com" || host.hasSuffix(".youtube.com") { return path == "/playlist" || channelStarts.contains { path.hasPrefix($0) } }
+        if host == "soundcloud.com" || host.hasSuffix(".soundcloud.com") { return path.contains("/sets/") }
         return path.contains("/playlist")
     }
 
     /// Whether a link to many recordings is a channel, which lists its newest first, rather than a playlist, which
     /// keeps its own order. The panel asks for THE NEWEST of one and THE FIRST of the other.
     static func isChannel(_ link: String) -> Bool {
-        guard let parts = URLComponents(string: link), parts.host?.lowercased().hasSuffix("youtube.com") == true else { return false }
+        guard let parts = URLComponents(string: link), let host = parts.host?.lowercased(),
+              host == "youtube.com" || host.hasSuffix(".youtube.com") else { return false }
         return channelStarts.contains { parts.path.lowercased().hasPrefix($0) }
     }
 
@@ -49,11 +50,12 @@ enum Link {
     /// and a few it does not that Scribe reads all the same.
     static func isRecording(_ file: URL) -> Bool {
         let ending = file.pathExtension.lowercased()
-        if otherEndings.contains(ending) { return true }
+        if mediaEndings.contains(ending) { return true }
         guard !ending.isEmpty, let kind = UTType(filenameExtension: ending) else { return false }
         return kind.conforms(to: .audiovisualContent) || kind.conforms(to: .audio)
     }
 
-    /// Endings of video and sound files macOS has no name for on every Mac.
-    private static let otherEndings: Set = ["mkv", "webm", "ogg", "oga", "opus", "flac", "wma", "wmv", "avi", "flv"]
+    /// Common formats can be recognized during a drag even while Launch Services is unavailable.
+    private static let mediaEndings: Set = ["mov", "mp4", "m4v", "mp3", "m4a", "aac", "wav", "aif", "aiff", "caf",
+                                            "mkv", "webm", "ogg", "oga", "opus", "flac", "wma", "wmv", "avi", "flv"]
 }

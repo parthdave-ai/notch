@@ -2,7 +2,7 @@ import AVFoundation
 import Speech
 
 /// One dictation's line to the speech engine: sound goes in, text comes back.
-final class Recognizer: @unchecked Sendable {
+final class Recognizer: MicrophoneRecognizer, @unchecked Sendable {
     private let analyzer: SpeechAnalyzer
     private let format: AVAudioFormat         // the sound the engine wants: 16 kHz, one channel
     private var converter: AVAudioConverter?  // turns the microphone's sound into that; made with the first piece, whose format it takes
@@ -83,6 +83,12 @@ final class Recognizer: @unchecked Sendable {
         }
         timeout.cancel()
         await reading?.value
+    }
+
+    func cancel() {
+        lock.withLock { feed.finish() }
+        reading?.cancel()
+        Task { await analyzer.cancelAndFinishNow() }
     }
 
     /// Hands `sound` to the engine in its own format, a tenth of a second a piece. The converter holds back the last few

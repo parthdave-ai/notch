@@ -14,9 +14,8 @@ Back to the [front page](../README.md).
 - **TEXT.** Drag over any text on the screen, even text you cannot select. It is read on your Mac and copied, with its
   line breaks and indents.
 - **REC.** Drag over part of the screen and record it. Add your camera (CAM), your voice (MIC), what the Mac plays
-  (SOUND) and your clicks (CLICKS). Pause when you like. The file goes on your Desktop. COMPRESS makes a smaller copy
-  for sending.
-- **DICTATE.** Talk, and your words appear under the notch. Stop with the same key, or click the strip. The text goes
+  (SOUND) and your clicks (CLICKS). Pause when you like. The finished card shows the file on your Desktop. Hover over an icon to reveal **Copy file**, **Compress**, or **Show in Finder**. After copying, press ⌘V in an app that accepts files. **More → Save a copy as…** saves to another folder. After compression, **Copy smaller file** copies the smaller movie.
+- **DICTATE.** Talk, and your words appear under the notch. Click the model name under the words to switch while speaking. The microphone stays open, earlier speech stays in the same transcript, and your choice carries over to the next dictation. Stop with the shortcut or click the words or meter. The text goes
   into the text box you are in, and onto the clipboard. While you talk, the Mac's sound is off, so the microphone hears
   only you. Or switch on HEAR THE MAC'S SOUND TOO, and what the Mac plays is written down as well: the other side of a
   call, a video.
@@ -24,7 +23,16 @@ Back to the [front page](../README.md).
   clipboard, or CHOOSE FILE for one of your newest recordings. Or drag a video, a sound file or a link onto the notch.
   The notch shows how far it is; point at it for STOP TRANSCRIBING. The transcript is saved right on your Desktop as a
   `.txt` file (even if you ignore the card), each speaker named while SPEAKERS is on, and a card offers COPY, OPEN and
-  SHOW. The work is done on your Mac by [Scribe](https://github.com/WHATDOESTHEFOXSAY2U/scribe), a separate app.
+  SHOW. TRANSCRIBE → MODEL shows which model will run. Scribe is the default and reports its own model name.
+  The progress strip shows the active model while it works. For local recordings you can also choose an OpenAI
+  Whisper or NVIDIA Parakeet model with weights compatible with the corresponding whisper.cpp command.
+  Notch lists compatible model filenames in `~/whisper-models/`. Use **Choose model file** for weights elsewhere.
+  These choices need `whisper-cli` or `parakeet-cli` and `ffmpeg` in a Homebrew bin directory.
+  Scribe handles links, playlists and speaker labels. Live **DICTATE** has its own chooser under **SET → Speech → Dictation → Model**.
+  Apple SpeechTranscriber previews words as you speak. Scribe and local Whisper or Parakeet weights start decoding
+  after a 1.2-second pause. Once a phrase reaches eight seconds, a 0.6-second pause is enough. Stopping sends the remaining speech for decoding. The microphone closes immediately. You can cancel
+  processing with the shortcut or the CANCEL key. The result goes to the clipboard if focus has moved.
+  Local models use private temporary audio files that Notch removes when decoding finishes or is cancelled.
 - **COMPRESS.** Makes a smaller copy of any video, for sending. Drag one video (mov, mp4 or m4v) onto the notch and
   it asks: TRANSCRIBE or COMPRESS. COMPRESS shows three sizes, each with what the copy will weigh and how much smaller
   that is, worked out from a few seconds of your video, so within a fifth or so. BEST keeps the picture as it is and
@@ -36,14 +44,16 @@ Back to the [front page](../README.md).
 - **MIRROR.** Your camera, flipped like a mirror, inside the panel. The camera is on only while the mirror shows.
 - **FREE.** The four apps using the most memory, their helpers included. Press one to force-quit it. Unsaved work in
   that app is lost.
-- **CAPS LOCK IS HYPER KEY.** Hold Caps Lock with another key, and it counts as Control, Option, Shift and Command at
+- **Hyper Key.** Hold Caps Lock with another key, and it counts as Control, Option, Shift and Command at
   once. No app uses that combination, so every Caps Lock shortcut is yours. Off at first.
-- **SWIPE TITLE BARS.** Two fingers on a window's title bar: left or right for half the screen, diagonally for a
-  quarter, up to fill it, down to minimise. Rest, then up again, for full screen. Pinch to close. Four small brackets
-  open from the arrow tip around a miniature layout. The selected half or quarter lights up while you swipe.
-  Release at any point to snap. The trackpad knocks as the choice changes.
-  Four corner brackets mark a half, quarter, filled or full-screen window when it lands. Minimise and close briefly
-  animate their yellow and red symbols at the pointer. Reduce Motion keeps a static preview and skips the landing effects.
+- **Window Snapping.** Two fingers on a window's title bar: left or right for half the screen, diagonally for a
+  quarter, up to fill it, down to minimise. Rest, then up again, for full screen. Pinch to close. A dashed outline shows
+  the destination on your desktop. The trackpad knocks as the choice changes. Lift to snap and the outline settles
+  into place. Full screen uses green, minimise uses yellow, and close outlines the window in red. Reduce Motion keeps
+  the preview static. In Settings → Window Snapping, click the illustrated desktop, move the pointer to preview a
+  placement, then click again to snap the sample. You can also practice with two fingers on the sample’s title bar.
+  With **Settings → System → Sound Effects** on, each landing has a short sound. Halves lean left or right in stereo,
+  upper quarters rise, and lower quarters fall. Practice a gesture or press **Watch** to hear its sound.
   For another swipe, put the pointer on the
   window's new title bar. Immediately after entering full screen, you can also swipe sideways from the same spot
   to take half the screen. Later, use the top edge or the revealed title bar. Off at first.
@@ -64,12 +74,11 @@ app again. A short line under the notch says what happened (COPIED 120 CHARS) or
 - A Mac with Apple silicon (M1 or later).
 - macOS 26 (Tahoe) or later.
 - A notch is optional. Without one, the panel hangs from the top centre of the main screen.
-- SWIPE TITLE BARS needs a trackpad, built in or a Magic Trackpad. Knocks need a Force Touch trackpad.
+- Window Snapping needs a trackpad, built in or a Magic Trackpad. Knocks need a Force Touch trackpad.
 - DICTATE needs a microphone and Apple's on-device speech engine, which Apple does not list by Mac; without either,
   DICTATE hides. It listens in your Mac's language when the engine has it, and in US English otherwise.
 - MIC in a recording needs a microphone, and MIRROR and CAM a camera. Each hides without one.
-- TRANSCRIBE needs the [Scribe](https://github.com/WHATDOESTHEFOXSAY2U/scribe) app; until it is installed, pressing
-  TRANSCRIBE says so. Links also need yt-dlp, which Scribe's installer adds. A channel or a playlist needs a Scribe
+- TRANSCRIBE with its default model needs the [Scribe](https://github.com/parthdave-ai/scribe) app. Selecting Scribe or starting a Scribe job checks that it is installed. Links also need yt-dlp, which Scribe's installer adds. A channel or a playlist needs a Scribe
   that can list one (`scribe --list`): an older one gets UPDATE SCRIBE.
 
 So far Notch is used every day on a 14-inch MacBook Pro (M1 Pro) with macOS 27. Not tried yet: macOS 26, Macs
@@ -78,25 +87,19 @@ COPY REPORT from Settings into it.
 
 ## Install
 
-**The quick way.** Paste this line into Terminal. It downloads the latest release, puts Notch in Applications and
-opens it, with no warning from macOS. Read [install.sh](../install.sh) first if you like: it is 30 lines.
+**Install from Terminal.** The installer downloads the packaged app from the repository, checks its signature, stages it in Applications and opens it after replacement. [Read the installer](../install.sh).
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/WHATDOESTHEFOXSAY2U/notch/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/parthdave-ai/notch/main/install.sh | sh
 ```
 
-**Or by hand.**
+**Install with Finder**
 
-1. Download [Notch.dmg](https://github.com/WHATDOESTHEFOXSAY2U/notch/releases/latest/download/Notch.dmg) (or the `.zip`, under **Assets** of the
-   [latest release](https://github.com/WHATDOESTHEFOXSAY2U/notch/releases/latest)).
-2. Double-click it, and drag **Notch** into your **Applications** folder before you open it. (Opened from
-   Downloads, macOS may run it from a temporary copy, where START AT LOGIN would not hold: it then says
-   MOVE Notch TO APPLICATIONS FIRST.)
-3. Open Notch. The first time, macOS stops it with “Notch” Not Opened: Apple could not verify it. Click
-   **Done**, not Move to Trash.
-4. Open **System Settings → Privacy & Security** and scroll down to **Security**. Next to the line “Notch” was
-   blocked to protect your Mac, click **Open Anyway**.
-5. macOS asks once more. Click **Open Anyway**, then enter your login password or use Touch ID.
+1. Download the current [Notch.app.zip](https://github.com/parthdave-ai/notch/raw/refs/heads/main/Notch.app.zip).
+2. Double-click the archive, then move **Notch** into **Applications**. Quit the previous copy before replacing it.
+3. Open Notch. If macOS says Apple could not verify it, click **Done**.
+4. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside Notch.
+5. Confirm when macOS asks, using your login password or Touch ID if prompted.
 
 Notch opens, and from then on it opens like any other app. The Open Anyway button stays for about an hour after you
 tried to open the app. Each new version you download needs steps 3 to 5 once.
@@ -117,15 +120,9 @@ one question. Notch is free and not notarized. It is signed "ad hoc": the signat
 after it was signed, but not who signed it. So macOS blocks it until you say yes. If you would rather not, build it
 yourself (below): a copy built on your own Mac opens with no warning.
 
-**To check the download**, compare the output of `shasum -a 256` on the file with the sum in the release notes.
+**To check the extracted app**, run `codesign --verify --strict /Applications/Notch.app`. Verification succeeds without printing anything. If it fails, download a fresh archive from the repository.
 
-**If macOS says “Notch” is damaged and can’t be opened**, the copy changed on the way. Delete it and download it
-again. Open the zip or the disk image by double-clicking it in Finder, not with another tool.
-
-**Updates.** Notch never checks for updates: it has no network code. To hear of a new version, watch this
-repository's releases on GitHub; the bottom of Settings shows the version you have. To update, quit Notch
-(QUIT Notch in Settings), replace the app in Applications, and open the new one: steps 3 to 5 once more. Your
-settings and permissions stay.
+**Updates.** Find the installed version in **Settings → System**. Run the installer again to update, or quit Notch and replace it with the new copy in Finder. Your saved preferences carry over.
 
 ## Build from source
 
@@ -133,7 +130,7 @@ You need Xcode 27 or later, for the macOS 27 SDK. Xcode 27.2 runs on macOS 26.6 
 alone are not enough: the build needs the SwiftUI macro plugin, which comes only with Xcode.
 
 ```sh
-git clone https://github.com/WHATDOESTHEFOXSAY2U/notch Notch
+git clone https://github.com/parthdave-ai/notch Notch
 cd Notch
 ./build.sh
 open "Notch.app"
@@ -164,8 +161,8 @@ stands, and opens its list there.
 | Camera | MIRROR; CAM in a recording | To show you | at the first MIRROR; the first time you switch CAM on |
 | System Audio Recording Only | HEAR THE MAC'S SOUND TOO | To write down what the Mac plays while you dictate | when you switch it on in Settings |
 | Accessibility | PASTE INTO ACTIVE TEXT BOX | To check that a text box has the keyboard, then press ⌘V there | when you press the switch in Settings |
-| Accessibility | CAPS LOCK IS HYPER KEY | To see each key press, and add ⌃⌥⇧⌘ while Caps Lock is held | when you switch it on |
-| Accessibility | SWIPE TITLE BARS | To see two-finger scrolls and pinches, ask apps where their title bars are, and move, minimise or close their windows | when you switch it on |
+| Accessibility | Hyper Key | To see each key press, and add ⌃⌥⇧⌘ while Caps Lock is held | when you switch it on |
+| Accessibility | Window Snapping | To see two-finger scrolls and pinches, ask apps where their title bars are, and move, minimise or close their windows | when you switch it on |
 
 Good to know:
 - **Screen Recording:** the first time, a short line under the notch goes with macOS's question. macOS lets an app
@@ -175,7 +172,7 @@ Good to know:
   starts on but asks nothing by itself: until you allow Accessibility, a dictation is only copied. The first time, a
   line under the notch says so, once, and Settings says NEEDS ACCESSIBILITY PERMISSION. Press the switch off and on
   again, and macOS asks.
-- **Before you take Accessibility away**, switch CAPS LOCK IS HYPER KEY and SWIPE TITLE BARS off. Taking it away from
+- **Before you take Accessibility away**, switch Hyper Key and Window Snapping off. Taking it away from
   an app while such a keyboard or trackpad watch runs has been reported to freeze the keyboard and pointer.
 - **System Audio Recording:** macOS asks once. After a no, only its switch in Privacy & Security turns it on. SOUND in
   a recording needs nothing extra: it comes with Screen Recording.
@@ -193,7 +190,7 @@ Good to know:
 
 - **Nothing is sent.** Notch has no network code: no analytics, no crash reporting, no update check. It cannot send
   anything anywhere.
-- **Everything runs on your Mac:** text reading with Apple's Vision, dictation with Apple's on-device speech engine,
+- **Everything runs on your Mac:** text reading with Apple's Vision, dictation with Apple SpeechTranscriber, Parakeet or Whisper,
   recording with your Mac's own video encoder.
 - **One download, by macOS.** The first dictation may say GETTING SPEECH MODEL: macOS fetches Apple's speech model
   for your language, from Apple. Your voice stays on your Mac.
@@ -232,17 +229,19 @@ Good to know:
 
 ## Settings
 
-![Settings: what the panel shows and what macOS allows on the left, how things behave on the right](images/settings.png)
+![Pinned MacBook preview with the enabled gauges and tools](images/settings-preview.png)
 
-SET in the panel opens Settings. The drawing at the top shows the panel as you set it.
+SET opens seven pages. A MacBook preview stays pinned above them as you switch pages or scroll. The display preview uses example readings and follows the gauges and tools you enable. Hover over a tool in the preview to see its name. **Notch** controls which gauges and tools appear. **Speech** has separate tabs for dictation and files. **Recording** holds quality and frame rate. **Window Snapping** has a hands-on tutorial. Choose a gesture or click the illustrated desktop to start practicing. Move the pointer and click again to snap the sample. You can also swipe or pinch on its title bar, or press Watch for a demonstration. Reset brings it back. The tutorial works with snapping switched off. **Hyper Key** shows a MacBook keyboard in the pinned header. The Caps Lock light and the four modifier keys show when Hyper Key is active. Switch Hyper Key on or off beside the page title. **Shortcuts** lets you change the keys assigned to each tool. **System** holds startup, privacy, permissions and the diagnostic report.
+
+![MacBook keyboard header with Caps Lock and the four Hyper modifiers lit](images/settings-keyboard.png)
 
 | Setting | Starts | What it does |
 |---|---|---|
 | GAUGES | all on | Show or hide MEMORY, CPU, TEMPERATURE, FAN / SWAP and BATTERY. A hidden gauge raises no warning. |
-| TOOLS | all on | Show or hide SHOT, TEXT, RECORD, DICTATE, TRANSCRIBE, MIRROR and FREE. A hidden tool's shortcut does nothing either. Without the Scribe app it says TRANSCRIBE NEEDS THE SCRIBE APP. |
+| TOOLS | all on | Show or hide SHOT, TEXT, RECORD, DICTATE, TRANSCRIBE, MIRROR and FREE. A hidden tool's shortcut does nothing either. MODEL in TRANSCRIBE switches the recording engine. |
 | SHORTCUTS | ⌃⌥S ⌃⌥T ⌃⌥R ⇪D | Press a row, then the new keys, with at least one of ⌃⌥⇧⌘. Esc keeps the old ones. SHORTCUT TAKEN means macOS refused those keys: choose others. |
-| CAPS LOCK IS HYPER KEY | off | Caps Lock stops locking capitals. Held with a key, it adds ⌃⌥⇧⌘. It says QUIT HYPERKEY FIRST while the Hyperkey app runs. |
-| SWIPE TITLE BARS | off | Swipes and pinches on title bars move, fill, minimise and close windows, as above. Without a trackpad it says NEEDS A TRACKPAD. |
+| Hyper Key | off | Caps Lock stops locking capitals. Held with a key, it adds ⌃⌥⇧⌘. It says QUIT HYPERKEY FIRST while the Hyperkey app runs. |
+| Window Snapping | off | Swipes and pinches on title bars move, fill, minimise and close windows, as above. Without a trackpad it says NEEDS A TRACKPAD. |
 | PASTE INTO ACTIVE TEXT BOX | on | A finished dictation goes into the text box you are in. Off: it is only copied. |
 | MUTE THE MAC WHILE DICTATING | on | The Mac's sound is off while you talk, so the microphone hears only you. Not while HEAR THE MAC'S SOUND TOO is on. |
 | REMOVE BACKGROUND NOISE | on | macOS cleans the microphone's sound before your words are read: noise and the Mac's own echo are taken out. While you dictate, the microphone modes in the menu bar offer Voice Isolation as well. |
@@ -258,7 +257,7 @@ SET in the panel opens Settings. The drawing at the top shows the panel as you s
 
 A recording's options, CAM, MIC, SOUND and CLICKS, are set in the strip beside the region and kept for the next
 recording. SOUND and CLICKS start on. TRANSCRIBE's SPEAKERS switch is in the panel, beside PASTE LINK and CHOOSE FILE,
-and is kept too; it starts on. The bottom of Settings shows the version and the build number, like
+and is kept too; it starts on. Settings → System shows the version and the build number, like
 Notch 0.9.0 (123).
 
 ## Uninstall
@@ -279,7 +278,7 @@ Notch 0.9.0 (123).
 
 - **Deleted it with START AT LOGIN on?** Remove it in System Settings → General → Login Items & Extensions, under
   Open at Login.
-- **Caps Lock does nothing?** Notch was stopped without quitting while CAPS LOCK IS HYPER KEY was on. Restart the
+- **Caps Lock does nothing?** Notch was stopped without quitting while Hyper Key was on. Restart the
   Mac, and Caps Lock is back.
 
 ## FAQ
@@ -303,7 +302,6 @@ detail stops working, the rest carries on, and Notch still opens.
 | TEMP, FAN | sensor names in the Mac's SMC, read with public calls; they differ by chip | TEMP hides; FAN shows SWAP |
 | SWIPE | whether a screen shows a full-screen Space, and a window's full-screen state | full-screen windows may not move as they should |
 | SWIPE | a window's number | windows are found by position and size |
-| SWIPE | hiding the arrow while the small picture shows | the arrow shows too |
 | SWIPE | the trackpad's actuator, for knocks | the standard haptic, or none |
 | SWIPE | which trackpad gesture is a pinch | pinches pass through to the app |
 | HEAR | asking macOS whether System Audio Recording is allowed | it tries anyway, and macOS asks |
@@ -323,7 +321,7 @@ COPY REPORT from Settings into it: it lists the sensors found.
 **FAN shows SWAP.** The fourth gauge shows the fastest fan while one spins, and swap (memory moved to disk, in GB)
 while none does. Apple silicon fans often rest, and some Macs have none.
 
-**TRANSCRIBE says TRANSCRIBE NEEDS THE SCRIBE APP.** Install the [Scribe](https://github.com/WHATDOESTHEFOXSAY2U/scribe)
+**TRANSCRIBE says TRANSCRIBE NEEDS THE SCRIBE APP.** Install the [Scribe](https://github.com/parthdave-ai/scribe)
 app in Applications (or as the `scribe` command its installer leaves), and TRANSCRIBE works right away.
 
 **TRANSCRIBE says UPDATE SCRIBE, or NEEDS YT-DLP.** A channel or a playlist needs a Scribe that can list one; update
@@ -332,7 +330,7 @@ Scribe. Links need yt-dlp: in Terminal, `brew install yt-dlp`. Files on your Mac
 **Where did my transcript go?** Straight onto your Desktop as `<Title>.txt` (or inside `<Channel>` on your Desktop for a
 channel or playlist), whether or not you press COPY before the card slides away. The card's SHOW key selects it in Finder.
 
-**Caps Lock does nothing.** Notch was stopped without quitting (a crash, or Force Quit) while CAPS LOCK IS HYPER KEY
+**Caps Lock does nothing.** Notch was stopped without quitting (a crash, or Force Quit) while Hyper Key
 was on. Open Notch again, and Caps Lock works again. Restarting the Mac does it too.
 
 **The Mac stayed silent after a dictation.** Notch was stopped while you dictated with MUTE THE MAC WHILE DICTATING
@@ -349,7 +347,7 @@ not run.
 
 **Do I grant the permissions again after an update?** No. macOS knows Notch by its bundle id, `local.notch`, so a new
 version keeps the old one's permissions. The other side: an app that took the same bundle id could get them too. So
-install Notch only from this repository's releases, or build it yourself. [SECURITY.md](../SECURITY.md) has more.
+install the packaged app from this repository, or build it yourself. [SECURITY.md](../SECURITY.md) has more.
 
 ## Contributing
 

@@ -1,10 +1,5 @@
-/* Notch website, segment 04 Windows: two fingers on a window's title bar, swipe, lift.
-   What it shows follows the app: the places and the picture that stands in for the pointer (Place.swift, Pointer.swift),
-   when that picture goes up and the knocks (Swipe.swift: up with the swipe's first movement; a knock for each new pick, two
-   for full screen and close), the order of a lift (the picture comes down, then the window moves) and where a window lands
-   (Windows.swift: the screen without its menu bar and Dock, each edge on a whole point). The app draws nothing on the window
-   itself, so neither does this. Uses window.Kit from ../app.js. One gesture moves at a time; the demo plays only on its turn
-   (Kit.whenVisible), and otherwise shows one still frame: the moment after a lift. */
+/* Window snapping practice. The pointer stays on the title bar while the outline shows the destination.
+   The illustration uses the same geometry as the app and a static landing when Reduce Motion is on. */
 (() => {
 'use strict';
 const Kit = window.Kit; if (!Kit) return;   // app.js did not arrive: the page shows its still frames, which are in the markup
@@ -14,7 +9,7 @@ function windows() {
   const root = $('#windows'); if (!root) return;
   const bay = $('.wn-bay', root), map = $('.wn-map', root), scr = $('.wn-screen', root), tp = $('.wn-tp', root);
   if (!bay || !map || !scr || !tp) return;
-  const cv = $('.wn-sheet', scr), win = $('.wn-win', scr), ptr = $('.wn-ptr', scr), pic = $('.wn-pic', ptr), dock = $('.wn-dock', scr), dockMin = $('.wn-dock-min', scr);
+  const cv = $('.wn-sheet', scr), win = $('.wn-win', scr), ptr = $('.wn-ptr', scr), outline = $('.wn-outline', scr), dock = $('.wn-dock', scr), dockMin = $('.wn-dock-min', scr);
   const fingers = $$('.wn-finger', tp), dots = fingers.map(f => $('.wn-dot', f)), trails = fingers.map(f => $('.wn-trail', f));
   const rings = $$('.wn-ring', tp), hold = $('.wn-hold', tp), holdArc = $('circle', hold);
   const keys = $$('.wn-key', map), stepEls = $$('.step', bay);
@@ -71,7 +66,6 @@ function windows() {
       li.style.setProperty('--p', on ? 1 : 0);
     });
   }
-  const showPic = v => ptr.classList.toggle('is-pic', v);   // the picture takes the arrow's place, or gives it back
   let deep = 0;
   function now(fn) {   // drawn at once, nothing moving
     deep++; root.classList.add('is-now');
@@ -85,11 +79,14 @@ function windows() {
   const fit = () => { const w = scr.clientWidth; if (w) cv.style.setProperty('--k', (w / W).toFixed(5)); };
   // The room is the screen without its menu bar and Dock, as the Mac's visible frame is; each edge is rounded to a whole
   // point by itself, so neighbouring places share one line with no gap and no overlap (Windows.place).
-  function rectOf(at) {
+  function rectOf(at, forOutline = false) {
     const room = { x: 0, y: BAR, w: W, h: dock.offsetTop - 6 - BAR };
     if (at === 'home' || at === 'gone') return { x: Math.round(W * .2), y: Math.round(room.y + room.h * .11), w: Math.round(W * .6), h: Math.round(room.h * .74) };
-    if (at === 'full') return { x: 0, y: BAR, w: W, h: cv.offsetHeight - BAR };
-    if (at === 'min') {   // the window's place in the Dock, measured with the Dock grown to hold it (the Dock alone held still for it)
+    if (at === 'full') {
+      const top = forOutline ? 0 : BAR;
+      return { x: 0, y: top, w: W, h: cv.offsetHeight - top };
+    }
+    if (at === 'min' && !forOutline) {   // the window's place in the Dock, measured with the Dock grown to hold it (the Dock alone held still for it)
       const b = $('b', dockMin), was = dockMin.classList.contains('is-on');
       dockMin.style.transition = b.style.transition = 'none';
       dockMin.classList.add('is-on');
@@ -108,6 +105,13 @@ function windows() {
     win.style.setProperty('--wt', ms + 'ms');
     win.dataset.ease = ease;
     Object.assign(win.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
+  }
+  function preview(p) {
+    const destination = !p || p.id === 'close' ? rectOf(at) : rectOf(p.id, true);
+    outline.style.borderColor = p && p.c ? COLOR[p.c] : '#fff';
+    Object.assign(outline.style, { left: destination.x + 'px', top: destination.y + 'px',
+      width: destination.w + 'px', height: destination.h + 'px' });
+    outline.hidden = false;
   }
   // Where the pointer rests on a window's title bar: right of its middle, clear of the title.
   const barPoint = r => ({ x: Math.round(r.x + r.w / 2 + Math.min(140, r.w * .18)), y: Math.round(r.y + TITLE / 2) });
@@ -184,13 +188,13 @@ function windows() {
     at = 'home';
     await wait(680 * k);
   }
-  const LAND = { close: 200, min: 360, full: 460 };   // how long each landing is drawn for; a plain move takes 240
+  const LAND = { close: 200, min: 360, full: 460 };   // how long each landing is drawn for; a plain move follows the 180 ms snap
   async function land(p, wait) {
     if (p.id === 'close') { win.classList.add('is-gone'); at = 'gone'; }
     else if (p.id === 'min') { win.classList.add('is-min'); put(rectOf('min'), LAND.min, 'in'); dockMin.classList.add('is-on'); at = 'min'; }
     else if (p.id === 'full') { scr.classList.add('is-full'); put(rectOf('full'), LAND.full, 'calm'); at = 'full'; }
-    else { put(rectOf(p.id), 240); at = p.id; }
-    await wait(LAND[p.id] || 240);
+    else { put(rectOf(p.id), 180); at = p.id; }
+    await wait(LAND[p.id] || 180);
   }
   async function gesture(p, wait, k = 1) {
     mark(p.id);
@@ -200,32 +204,30 @@ function windows() {
     stepTo(1, (far ? 860 : 520) * k);
     if (far) { point(b.x, b.y, 560 * k); await wait(640 * k); }
     await wait((far ? 220 : 520) * k);
-    // 2. two fingers come down; as they start to move, the pointer becomes a small picture of the screen with nothing lit yet
-    //    (Swipe.start: the picture goes up with the swipe's first movement, not with the touch)
+    // 2. Movement outlines the source before a direction is selected.
     const ms = 380 * k;
     stepTo(2, 440 * k + ms * .4);
     down(p);
     await wait(440 * k);
-    paint(pic, null); showPic(true);
+    preview(null);
     go(travel(p), ms);
     await wait(ms * .4);
-    // 3. past the line the picture lights the place and the trackpad knocks
+    // 3. Show the selected destination and the trackpad knock.
     const first = p.id === 'full' ? P.fill : p;
     stepTo(3, ms * .6 + 700 * k + (p.id === 'full' ? 1580 * k : 0));
-    paint(pic, first); knock(!!first.whole);
+    preview(first); knock(!!first.whole);
     await wait(ms * .6 + 700 * k);
     if (p.id === 'full') {   // rest on fill, then push on: full screen, green, two knocks
       rest(460 * k); await wait(560 * k);
       const push = 260 * k;
       go(travel(p, 2), push); await wait(push * .45);
       hold.classList.remove('is-on');
-      paint(pic, p); knock(true);
+      preview(p); knock(true);
       await wait(push * .55 + 760 * k);
     }
-    // 4. lift: the picture comes down and the arrow is back; then the window lands (Swipe.finish: in that order)
-    stepTo(4, 90 + (LAND[p.id] || 240));
-    lift(); showPic(false);
-    await wait(90);
+    // 4. Lift to move the window into the preview.
+    stepTo(4, LAND[p.id] || 180);
+    lift(); outline.hidden = true;
     await land(p, wait);
     await wait(1400 * k);
   }
@@ -247,7 +249,7 @@ function windows() {
   }, true);
   // Anything in the middle of a gesture, put down at once: the fingers lift, the picture goes, the window stays where it is.
   function settle() {
-    lift(); showPic(false);
+    lift(); outline.hidden = true;
     rings.forEach(r => r.classList.remove('is-go'));
   }
   const turns = window.Kit.turns;
@@ -296,7 +298,7 @@ function windows() {
 
   Object.assign(scene, {
     start() { live = true; if (auto.active || manual.active) return; settle(); auto.start(); },
-    stop() { live = false; clearTimeout(backT); auto.stop(); manual.stop(); if (taken) { taken = false; if (turns) turns.release(scene); } },
+    stop() { live = false; clearTimeout(backT); auto.stop(); manual.stop(); settle(); if (taken) { taken = false; if (turns) turns.release(scene); } },
   });
   Object.defineProperty(scene, 'active', { get: () => auto.active || manual.active });   // Kit.turns.playing reads it
 

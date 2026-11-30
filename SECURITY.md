@@ -4,7 +4,7 @@
 
 Do not open a public issue for a security problem.
 
-- **On GitHub:** https://github.com/WHATDOESTHEFOXSAY2U/notch/security/advisories/new. It is the **Report a vulnerability** button on the repository's
+- **On GitHub:** https://github.com/parthdave-ai/notch/security/advisories/new. It is the **Report a vulnerability** button on the repository's
   Security tab. Only the maintainer sees the report.
 
 Include what you can:
@@ -12,7 +12,7 @@ Include what you can:
   nothing at all;
 - the steps, or a small proof;
 - the Notch version, the macOS version and build, and the Mac model (COPY REPORT in Settings copies them);
-- where your copy came from: the Releases page, or your own `./build.sh`.
+- where your copy came from, such as the repository’s ZIP, a tagged release, or your own build.
 
 What happens next:
 - You should hear back within a week.
@@ -48,7 +48,7 @@ This helps judge a report.
 | Caps Lock, turned into F18 on every keyboard | while CAPS LOCK IS HYPER KEY is on |
 | The Mac's sound output, muted | while you dictate, with MUTE THE MAC WHILE DICTATING on |
 | Running apps: how much memory each uses, and force quit | FREE; it quits only the app you press |
-| Files: shots and recordings on the Desktop, transcripts in Scribe's folder, and its own settings | SHOT, REC, TRANSCRIBE, Settings |
+| Files: screenshots, recordings and transcripts on the Desktop, and its own settings | SHOT, REC, TRANSCRIBE, Settings |
 | Itself: a second copy for a moment, or a restart | at the first launch and after each macOS update, with TEXT on, a copy reads one made-up picture to prepare text reading; RESTART Notch, after you allow Screen Recording |
 
 macOS asks for Screen Recording, Microphone, Camera, System Audio Recording and Accessibility the first time a part
@@ -69,8 +69,7 @@ What it does not do:
 These are known and accepted. A report is still welcome if you find they do more harm than described here.
 
 - **Releases are not notarized.** They are signed ad hoc. macOS blocks the first open; you allow it once in System
-  Settings → Privacy & Security → Open Anyway. Do that only for a copy from https://github.com/WHATDOESTHEFOXSAY2U/notch/releases, and compare its SHA-256
-  sum (`shasum -a 256 <file>`) with the one in the release notes. Or build it yourself.
+  Settings → Privacy & Security → Open Anyway. Download the app from the [canonical repository](https://github.com/parthdave-ai/notch) or build it yourself.
 - **Permissions follow the bundle id.** The app is signed ad hoc, so macOS knows it by its id, `local.notch`, and not by a
   developer certificate. Another app signed ad hoc with the same id might receive the same permissions. This follows
   from how macOS checks signatures (Apple's TN3127); it has not been tested.

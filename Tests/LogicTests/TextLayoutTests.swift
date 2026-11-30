@@ -61,3 +61,17 @@ let twoColumns = (0..<4).map { i in
     #expect(letters("a b c") == 3)
     #expect(letters("    ") == 0)
 }
+
+@Test func rowCoverageKeepsOverlappingBandsAndExcludesTheirEdges() {
+    let boxes = [CGRect(x: 0, y: 1, width: 3, height: 2),
+                 CGRect(x: 4, y: 1, width: 2, height: 2),
+                 CGRect(x: 4, y: 2, width: 2, height: 4),
+                 CGRect(x: 0, y: 9, width: 2, height: 1)]
+    let spotted = zip([4, 5, 4, 1], boxes).map { (letters: $0, box: $1) }
+    // Midpoints at 1 and 3 are outside the first two bands. A run at 3 is inside the third.
+    let read: [Run] = [("edge", CGRect(x: 0, y: 0, width: 2, height: 2)), ("a b", boxes[0]),
+                       ("out", CGRect(x: 0, y: 2, width: 3, height: 2)), ("and", boxes[2])]
+    let expected: [Double] = [2.0 / 9.0, 2.0 / 9.0, 1.5]
+    let shares = readingShares(spotted: spotted, recognised: read)
+    #expect(shares == expected)
+}

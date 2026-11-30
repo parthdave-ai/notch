@@ -51,6 +51,8 @@ import Testing
     #expect(!Link.isCollection("https://youtu.be/abc123"))
     #expect(!Link.isCollection("https://soundcloud.com/somebody/one-track"))
     #expect(!Link.isCollection("https://example.com/talks/9"))
+    #expect(!Link.isCollection("https://notyoutube.com/@somebody"))
+    #expect(!Link.isCollection("https://notsoundcloud.com/somebody/sets/mixes"))
     #expect(!Link.isCollection("not a link"))
 }
 
@@ -59,6 +61,7 @@ import Testing
     #expect(Link.isChannel("https://www.youtube.com/channel/UC0123456789"))
     #expect(!Link.isChannel("https://www.youtube.com/playlist?list=PL0123"))
     #expect(!Link.isChannel("https://soundcloud.com/somebody/sets/mixes"))
+    #expect(!Link.isChannel("https://notyoutube.com/@somebody"))
 }
 
 @Test func videoAndSoundFilesAreRecordings() {

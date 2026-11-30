@@ -8,9 +8,17 @@ struct Word {
 }
 
 /// Dictation: listens on the microphone, turns speech into text on this Mac, and when you stop puts
-/// the text on the clipboard and into the text box you are in. The recogniser is Apple's own on-device
-/// one, so nothing leaves the Mac, and its model lives in a system service, not in Notch's memory.
+/// the text on the clipboard and into the text box you are in. The microphone keeps running across model changes.
 @MainActor @Observable final class Dictation {
+    private(set) var modelName = "Apple SpeechTranscriber"
+    private(set) var finishingModel: String?
+    private(set) var activeModel: DictationModel = .apple
+    var usesLocalModel: Bool { activeModel != .apple }
+    @ObservationIgnored private var preparingSwitch: Task<Void, Never>?
+    @ObservationIgnored private var sessionID = UUID()
+    @ObservationIgnored private var finishingSession: MicrophoneSession?
+    private var selected: DictationModel { DictationModel(saved: UserDefaults.standard.string(forKey: Prefs.dictationModel)) }
+
     var started: Date?    // when listening began; nil when not dictating
     var copied: Int?      // the word count the notch shows after a stop; nil again two seconds later
     var done = false      // the text really is on the clipboard
@@ -21,7 +29,7 @@ struct Word {
     @ObservationIgnored let loudness = Loudness()
     @ObservationIgnored var say: (String) -> Void = { _ in }        // shows a short line under the notch, e.g. why it could not start
     @ObservationIgnored private var ready: (Locale, AVAudioFormat)?   // what the recogniser needs, found at launch
-    @ObservationIgnored private var recognizer: Recognizer?
+    @ObservationIgnored private var recognizer: MicrophoneSession?
     @ObservationIgnored private var engine: AVAudioEngine?            // the microphone; made on the first use, then kept for a faster start, until the microphone changes
     @ObservationIgnored private var input = AudioDeviceID(kAudioObjectUnknown)   // the microphone `engine` was made for
     @ObservationIgnored private var watching: NSObjectProtocol?       // tells when `engine` stopped because its microphone changed
@@ -43,8 +51,10 @@ struct Word {
     /// Called once at launch: finds what the recogniser needs (about 0.1 s, in the background), so that
     /// the first dictation starts as fast as every later one.
     func prepare() {
-        guard Hardware.canDictate else { return }   // Apple's speech engine does not run on this Mac: nothing to get ready
-        Task(priority: .utility) { ready = await Recognizer.setup(fetch: false) }
+        Task.detached(priority: .utility) { LocalDictation.recover() }
+        if selected == .apple, Hardware.canDictate {
+            Task(priority: .utility) { if let available = await Recognizer.setup(fetch: false) { ready = available } }
+        }
         warm()
     }
 
@@ -53,7 +63,7 @@ struct Word {
     /// listens yet: the microphone stays off, and AirPods stay in the mode they play music in. Only once the
     /// microphone is allowed, so this never makes macOS ask for it.
     private func warm() {
-        guard started == nil, warmed < 3, UserDefaults.standard.bool(forKey: Prefs.clean), Hardware.canDictate,
+        guard started == nil, warmed < 3, UserDefaults.standard.bool(forKey: Prefs.clean), (selected != .apple || Hardware.canDictate),
               AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
         warmed += 1   // a microphone that changes each time it is got ready is left alone after three tries, until the next dictation
         let engine = self.engine.flatMap { input == Dictation.microphone() ? $0 : nil } ?? fresh()
@@ -62,39 +72,59 @@ struct Word {
 
     /// The key in the panel, a press on the strip, or the global shortcut.
     func toggle() {
-        if started != nil { stop() } else if !pending { start() }
+        if started != nil { stop() }
+        else if finishingModel != nil { cancelFinishing() }
+        else if !pending { start() }
     }
 
     /// How many words to show at `date`. The recogniser delivers words about once a second, several at
     /// a time; showing them one after another, quickly enough to be through in half a second, reads as typing.
     func shown(at date: Date) -> Int {
-        min(words.count, revealed.count + Int(date.timeIntervalSince(revealed.at) * revealed.rate))
+        min(words.count, revealed.count + Int(max(0, date.timeIntervalSince(revealed.at)) * revealed.rate))
     }
 
     private func start() {
         guard !Prefs.isSwitchedOff("DICT") else { return }   // switched off in Settings: its shortcut does nothing either
-        // Apple's speech engine does not run on every Mac. Without it there is nothing to listen for: the microphone
-        // is not asked for and no speech model is fetched.
-        guard Hardware.canDictate else { return say("THIS MAC CANNOT DICTATE") }
+        let selection = selected
+        if selection == .apple, !Hardware.canDictate { return say("THIS MAC CANNOT USE APPLE SPEECH") }
+        if case .local(let model) = selection, let issue = model.provider.dictationSetupIssue { return say(issue) }
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
         case .authorized: break
         case .notDetermined:   // the very first time: macOS asks, and a yes starts the dictation
-            AVCaptureDevice.requestAccess(for: .audio) { allowed in if allowed { Task { @MainActor in self.start() } } }
+            pending = true
+            AVCaptureDevice.requestAccess(for: .audio) { allowed in Task { @MainActor in
+                self.pending = false
+                if allowed { self.start() } else { self.say("NEEDS MICROPHONE") }
+            } }
             return
         default: return say("NEEDS MICROPHONE")
         }
-        guard let ready else {
+        if selection == .apple, ready == nil {
             // Not ready at launch: this Mac has no speech model yet, so macOS fetches it from Apple now.
             pending = true
             say("GETTING SPEECH MODEL")
             Task {
                 ready = await Recognizer.setup(fetch: true)
                 pending = false
-                if ready == nil { say("NO SPEECH MODEL") } else { start() }
+                if selected == .apple, ready == nil { say("NO SPEECH MODEL") } else { start() }
             }
             return
         }
 
+        let generation = UUID()
+        sessionID = generation
+        let recognizer = MicrophoneSession(update: { [weak self] text, final in
+            guard let self, self.sessionID == generation else { return }
+            self.take(text, final: final)
+        }, failed: { [weak self] _ in
+            guard let self, self.sessionID == generation, self.started != nil else { return }
+            self.stop()
+        }, retiredFailed: { [weak self] _ in
+            guard let self, self.sessionID == generation else { return }
+            self.say("PREVIOUS MODEL COULD NOT FINISH")
+        })
+        guard activate(selection, in: recognizer) else { return }
+        self.recognizer = recognizer
         settled = ""; guess = ""; settledWords = []; words = []; revealed = (0, Date(), 8)
         fade?.cancel(); copied = nil; done = false; pasted = false
         started = Date()
@@ -102,12 +132,10 @@ struct Word {
         let clean = UserDefaults.standard.bool(forKey: Prefs.clean)    // REMOVE BACKGROUND NOISE: macOS cleans the microphone's sound first
         // The start cue is heard first; the Mac's own sound goes off as it ends. While the Mac is heard, its sound stays on.
         DispatchQueue.main.asyncAfter(deadline: .now() + (!incognito && Sound.listen.play() ? Sound.listen.length + 0.03 : 0)) { [self] in
-            if started != nil, !hearing { Quiet.begin() }
+            if sessionID == generation, started != nil, !hearing { Quiet.begin() }
         }
         // The recogniser exists before the microphone starts, and sound that arrives before it is ready
         // waits in line, so the first word is never lost however early you start talking.
-        let recognizer = Recognizer(locale: ready.0, format: ready.1) { [weak self] text, final in self?.take(text, final: final) }
-        self.recognizer = recognizer
         // A kept engine still listens on the microphone it was made for. If another one is the Mac's microphone now
         // (AirPods put in, or taken out), a new engine is made for it.
         rewired = 0; warmed = 0
@@ -124,6 +152,57 @@ struct Word {
                 Task { @MainActor in self.fail(recognizer) }
             }
         }
+    }
+
+    /// Selecting a model on the listening strip routes subsequent buffers to it. The old decoder
+    /// keeps the audio up to the cut, and the preference changes only once the new decoder is ready.
+    func switchModel(to model: DictationModel) {
+        guard started != nil, let recognizer else { return }
+        preparingSwitch?.cancel()
+        guard model != activeModel else { return }
+        if model == .apple, !Hardware.canDictate { return say("THIS MAC CANNOT USE APPLE SPEECH") }
+        if case .local(let local) = model, let issue = local.provider.dictationSetupIssue { return say(issue) }
+        if model == .apple, ready == nil {
+            say("GETTING SPEECH MODEL")
+            preparingSwitch = Task {
+                let setup = await Recognizer.setup(fetch: true)
+                guard !Task.isCancelled, self.recognizer === recognizer else { return }
+                guard let setup else { return say("NO SPEECH MODEL") }
+                ready = setup
+                switchModel(to: model)
+            }
+            return
+        }
+        if activate(model, in: recognizer) { UserDefaults.standard.set(model.saved, forKey: Prefs.dictationModel) }
+    }
+
+    private func activate(_ model: DictationModel, in session: MicrophoneSession) -> Bool {
+        do {
+            try session.use { update, failed in
+                switch model {
+                case .apple:
+                    guard let ready else { throw CocoaError(.featureUnsupported) }
+                    return Recognizer(locale: ready.0, format: ready.1, update: update)
+                case .local(let local):
+                    return try LocalDictation(provider: local.provider, update: update, failed: failed)
+                }
+            }
+        } catch {
+            say("COULD NOT PREPARE DICTATION")
+            return false
+        }
+        activeModel = model
+        modelName = model.label(scribeName: nil)
+        if model == .local(.scribe) {
+            let generation = sessionID
+            Task {
+                let name = await Scribe.ModelInfo.shared.name()
+                guard sessionID == generation, activeModel == model else { return }
+                modelName = model.label(scribeName: name)
+                if finishingModel != nil { finishingModel = modelName }
+            }
+        }
+        return true
     }
 
     /// A new engine, for the microphone the Mac uses now, and a watch on it: see `changed`.
@@ -207,20 +286,9 @@ struct Word {
         return true
     }
 
-    /// The first channel of `sound`, alone. A cleaned microphone sends its one voice on several channels, all the
-    /// same; everything after this reads one.
-    private nonisolated static func mono(_ sound: AVAudioPCMBuffer) -> AVAudioPCMBuffer {
-        guard sound.format.channelCount > 1, let from = sound.floatChannelData,
-              let format = AVAudioFormat(standardFormatWithSampleRate: sound.format.sampleRate, channels: 1),
-              let one = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: max(sound.frameLength, 1)), let to = one.floatChannelData else { return sound }
-        to[0].update(from: from[0], count: Int(sound.frameLength))
-        one.frameLength = sound.frameLength
-        return one
-    }
-
     /// Starts `engine`'s microphone and sends what it hears to `recognizer`. Runs on `audio`. A microphone that is in
     /// the middle of changing reports no sound format for a moment: `patience` is how many tenths of a second to wait for one.
-    private nonisolated static func open(_ engine: AVAudioEngine, into recognizer: Recognizer, loudness: Loudness, hearing: Bool, patience: Int) throws {
+    private nonisolated static func open(_ engine: AVAudioEngine, into recognizer: MicrophoneSession, loudness: Loudness, hearing: Bool, patience: Int) throws {
         let microphone = engine.inputNode
         var format = microphone.outputFormat(forBus: 0), waited = 0
         while format.sampleRate == 0, waited < patience {
@@ -232,7 +300,7 @@ struct Word {
         guard format.sampleRate > 0 else { throw CocoaError(.featureUnsupported) }   // 0 when there is no microphone to listen on
         let size = AVAudioFrameCount(format.sampleRate / 10)   // a tenth of a second at a time, the shortest the system offers
         let listen: AVAudioNodeTapBlock = { sound, _ in
-            let sound = Dictation.mono(sound)
+            let sound = SpeechBuffers.firstChannel(of: sound)
             if hearing { MacSound.mix(into: sound) }   // the Mac's sound joins the microphone's before anything reads it
             loudness.take(sound)
             recognizer.hear(sound)
@@ -259,12 +327,19 @@ struct Word {
     }
 
     /// The microphone would not start.
-    private func fail(_ recognizer: Recognizer) {
+    private func fail(_ recognizer: MicrophoneSession) {
         guard self.recognizer === recognizer else { return }
         self.recognizer = nil
         started = nil
         Quiet.end()
-        Task { await recognizer.finish() }
+        sessionID = UUID()
+        recognizer.cancel()
+        let failingEngine = engine
+        audio.async {
+            failingEngine?.inputNode.removeTap(onBus: 0)
+            failingEngine?.stop()
+            MacSound.stop()
+        }
         say("NO MICROPHONE")
     }
 
@@ -274,7 +349,13 @@ struct Word {
             Quiet.end()
             return
         }
+        let generation = sessionID
+        preparingSwitch?.cancel()
+        let delayed = usesLocalModel || recognizer.changedModel
+        let target = delayed && UserDefaults.standard.bool(forKey: Prefs.paste) ? DictationPasteTarget() : nil
         let activeEngine = engine
+        finishingSession = recognizer
+        finishingModel = delayed ? modelName : nil
         self.recognizer = nil
         started = nil
         Quiet.end()
@@ -286,17 +367,49 @@ struct Word {
             activeEngine?.stop()
             MacSound.stop()   // the Mac's sound too, if it was being heard
             Task { @MainActor in
-                await recognizer.finish()   // the last words: a fraction of a second
-                self.finished()
+                do {
+                    try await recognizer.finish()
+                    guard self.sessionID == generation else { return }
+                    self.finishingModel = nil
+                    self.finishingSession = nil
+                    self.finished(allowPaste: target?.stillFocused ?? true)
+                } catch {
+                    guard self.sessionID == generation else { return }
+                    self.finishingModel = nil
+                    self.finishingSession = nil
+                    self.pending = false
+                    self.copied = nil
+                    let message: String
+                    if case Scribe.Failure.said(let why) = error { message = Transcript.line(for: why) }
+                    else { message = "DICTATION COULD NOT FINISH" }
+                    if !(error is CancellationError) { self.say(message) }
+                }
             }
         }
     }
 
-    private func finished() {
+    func cancelFinishing() {
+        guard finishingModel != nil else { return }
+        sessionID = UUID()
+        finishingSession?.cancel()
+        finishingSession = nil
+        finishingModel = nil
+        copied = nil
+        pending = false
+    }
+
+    func shutdown() {
+        preparingSwitch?.cancel()
+        sessionID = UUID()
+        recognizer?.cancel()
+        finishingSession?.cancel()
+    }
+
+    private func finished(allowPaste: Bool) {
         pending = false
         let text = (settled + guess).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { copied = nil; return say("NO SPEECH") }
-        let landed = deliver(text)
+        let landed = deliver(text, allowPaste: allowPaste)
         pasted = landed == true
         if landed == false, !incognito { Sound.copied.play() }   // on the clipboard only: one quiet note says "paste it yourself"
         // The first time it could not go into the box for want of Accessibility, the notch says so after the band, once

@@ -107,13 +107,13 @@ enum TitleBar {
 /// Pure polar geometry and thresholds for two-finger title-bar swipes and pinches, kept free of CGEvent so
 /// direction cones, hysteresis, and activation thresholds are tested directly in `LayoutTests`.
 enum SwipeMath {
-    /// Finger travel (in points) before the pointer tile appears; tiny accidental touches never hide the cursor.
+    /// Finger travel in points before the source window outline appears.
     static let previewReach: CGFloat = 8
     /// Deliberate finger travel required before a snap place is chosen — crisp for quick flicks while ignoring brushes.
     static let reach: CGFloat = 20
     /// Radial cap on accumulated finger travel so reversing direction responds quickly while preserving exact swipe angle.
     static let limit: CGFloat = 36
-    /// Pinch magnification thresholds: when the tile appears, when close arms, and hysteresis to keep it armed.
+    /// Pinch magnification thresholds for showing the outline, arming close and keeping it armed.
     static let pinchPreview: CGFloat = -0.10
     static let pinchCloseReach: CGFloat = -0.35
     static let pinchCloseKeep: CGFloat = -0.18

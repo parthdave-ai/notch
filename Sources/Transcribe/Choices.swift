@@ -7,9 +7,11 @@ import SwiftUI
 struct Choices: View {
     let transcribe: Transcribe
     @State private var step = Step.keys
+    @State private var installedModels: [RecordingModel] = []
     @AppStorage(Prefs.speakers) private var speakers = true   // tell who is speaking; Scribe is quicker without
 
     private enum Step {
+        case models
         case keys                             // PASTE LINK and CHOOSE FILE
         case many(String, channel: Bool)      // a link to many recordings was pasted: how many of them?
         case files([Recent.File]?)            // the newest recordings; nil while they are being looked for
@@ -23,22 +25,41 @@ struct Choices: View {
             HStack(alignment: .top, spacing: 0) {
                 heading(title)
                 Spacer(minLength: 0)
-                Key(on: speakers) { speakers.toggle() } label: {
-                    HStack(spacing: 7) {
-                        lamp(speakers)
-                        Text("SPEAKERS").font(mono(11)).tracking(1)
+                if transcribe.model.provider.supportsSpeakers {
+                    Key(on: speakers) { speakers.toggle() } label: {
+                        HStack(spacing: 7) {
+                            lamp(speakers)
+                            Text("SPEAKERS").font(mono(11)).tracking(1)
+                        }
+                        .padding(.leading, 7).padding(.trailing, 6).padding(.vertical, 3)
                     }
-                    .padding(.leading, 7).padding(.trailing, 6).padding(.vertical, 3)
-                }
-                .padding(.top, -3).padding(.trailing, -6)   // its words sit on the heading's line and end on the panel's margin
+                    .padding(.top, -3).padding(.trailing, -6)
+                }   // its words sit on the heading's line and end on the panel's margin
             }
             .padding(EdgeInsets(top: 6, leading: 18, bottom: 0, trailing: 18))
             .frame(height: 30, alignment: .top)
             hairline
             switch step {
+            case .models:
+                modelChoices
+                    .task {
+                        let models = await RecordingModel.installed()
+                        if !Task.isCancelled { installedModels = models }
+                    }
             case .keys:
+                HStack {
+                    Text("MODEL").foregroundStyle(gray)
+                    Spacer()
+                    Button { step = .models } label: {
+                        Text(transcribe.model.label(scribeName: transcribe.scribeName) + "  ▾")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Change transcription model, " + transcribe.model.label(scribeName: transcribe.scribeName))
+                }
+                .font(mono(11)).padding(.horizontal, 18).frame(height: 28)
+                hairline
                 HStack(spacing: 0) {
-                    Tile(action: paste) { face("PASTE", "PASTE LINK") }
+                    if transcribe.model.provider.supportsLinks { Tile(action: paste) { face("PASTE", "PASTE LINK") } }
                     Tile(last: true, action: choose) { face("FILE", "CHOOSE FILE") }
                 }
                 .frame(height: Choices.tall)
@@ -65,11 +86,34 @@ struct Choices: View {
             }
         }
         .frame(width: panelWidth)
+        .task { await transcribe.identifyScribe() }
     }
 
-    /// What the panel is asking, in the gauges' grey.
+    private var modelChoices: some View {
+        var choices = [RecordingModel.scribe] + installedModels
+        if !choices.contains(transcribe.model) { choices.append(transcribe.model) }
+        return ScrollView {
+            VStack(spacing: 0) {
+                ForEach(choices, id: \.self) { model in
+                    Row(name: model.label(scribeName: transcribe.scribeName), length: model == transcribe.model ? "SELECTED" : "", first: model == .scribe) {
+                        transcribe.select(model)
+                        step = .keys
+                    }.frame(height: Choices.row)
+                }
+                ForEach([RecordingModel.Engine.whisper, .parakeet], id: \.self) { engine in
+                    Row(name: "Choose " + engine.name + " model file…", length: ".bin", first: false) {
+                        transcribe.chooseWeights(for: engine)
+                        step = .keys
+                    }.frame(height: Choices.row)
+                }
+            }
+        }
+        .frame(height: CGFloat(min(choices.count + 2, 6)) * Choices.row)
+    }
+
     private var title: String {
         switch step {
+        case .models: "CHOOSE MODEL"
         case .keys: "TRANSCRIBE"
         case .many(_, let channel): channel ? "TAKE THE NEWEST" : "TAKE THE FIRST"   // a channel lists its newest first; a playlist keeps its own order
         case .files: "CHOOSE FILE"
@@ -138,5 +182,7 @@ private struct Row: View {
         .overlay(alignment: .top) { if !first { Rectangle().fill(unlit).frame(height: 0.5) } }
         .contentShape(Rectangle())
         .key($hot, action: action)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { action() }
     }
 }

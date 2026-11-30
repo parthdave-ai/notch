@@ -26,6 +26,8 @@ enum Tool: String {
     /// A recording's file is open; quitting now would leave it unplayable.
     var working: Bool { recording != nil || saving != nil }
 
+    func owns(_ recording: Session) -> Bool { session === recording }
+
     nonisolated init() {}   // nothing to set up, so the app delegate can make one before the app is running
 
     /// A key in the panel or the strip, or a global shortcut, was pressed.
@@ -37,7 +39,13 @@ enum Tool: String {
                 Task { await stop() }
                 return
             }
-            session.start(to: desktop("Rec", "mp4"))
+            let preferred = desktop("Rec", "mp4")
+            var url = preferred, number = 1
+            while FileManager.default.fileExists(atPath: url.path) {
+                number += 1
+                url = RecordingCopy.numbered(preferred, number)
+            }
+            session.start(to: url)
             busy = false   // SHOT and TEXT work while recording
             return
         }
@@ -88,18 +96,26 @@ enum Tool: String {
     }
 
     private func shoot(_ image: CGImage, _ region: Region) async {
-        let url = desktop("Shot", "png"), scale = region.screen.backingScaleFactor
+        let preferred = desktop("Shot", "png"), scale = region.screen.backingScaleFactor
         // Packing a full screen into a PNG takes about 0.1 s, so that, the file write and the card's
         // small picture (at most 712 pixels, like a recording's) all happen off the main thread.
-        let saved = await Task.detached { () -> (Data, CGImage?)? in
+        let saved = await Task.detached { () -> (URL, Data, CGImage?)? in
             guard let data = png(image, scale: scale) else { Log.failed(.capture, "a shot could not be made into a PNG"); return nil }
-            do { try data.write(to: url) } catch { Log.failed(.capture, "a shot was not saved", error: error); return nil }
+            let url: URL
+            do {
+                let fm = FileManager.default
+                let folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: preferred, create: true)
+                defer { try? fm.removeItem(at: folder) }
+                let staged = folder.appending(path: "shot.png")
+                try data.write(to: staged)
+                url = try RecordingCopy.publish(staged, as: preferred)
+            } catch { Log.failed(.capture, "a shot was not saved", error: error); return nil }
             let small = CGImageSourceCreateWithData(data as CFData, nil).flatMap {
                 CGImageSourceCreateThumbnailAtIndex($0, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 712] as CFDictionary)
             }
-            return (data, small)
+            return (url, data, small)
         }.value
-        guard let (data, small) = saved else { return say("SHOT FAILED") }
+        guard let (url, data, small) = saved else { return say("SHOT FAILED") }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setData(data, forType: .png)
         if !Card.show(url, picture: small, title: "\(image.width) × \(image.height)", on: region.screen) {
@@ -179,11 +195,6 @@ enum Tool: String {
         stamp.dateFormat = "yyyy-MM-dd HH.mm.ss"
         let folder = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
         let base = "\(name) \(stamp.string(from: Date()))"
-        var url = folder.appendingPathComponent("\(base).\(type)"), number = 2
-        while FileManager.default.fileExists(atPath: url.path) {
-            url = folder.appendingPathComponent("\(base) \(number).\(type)")
-            number += 1
-        }
-        return url
+        return folder.appendingPathComponent("\(base).\(type)")
     }
 }

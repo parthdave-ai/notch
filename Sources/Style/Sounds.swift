@@ -31,11 +31,17 @@ enum Sound: CaseIterable {
     private static let ready = Dictionary(uniqueKeysWithValues: allCases.map { ($0, NSSound(data: $0.wave)) })
 
     /// Makes the sounds ahead of time, so the first one is as prompt as the rest.
-    static func prepare() { _ = ready }
+    static func prepare() {
+        guard UserDefaults.standard.bool(forKey: Prefs.effects) else { return }
+        _ = ready
+        SnapSound.prepare()
+    }
+
+    static var effectsAllowed: Bool { !heldBack && UserDefaults.standard.bool(forKey: Prefs.effects) }
 
     /// Plays the sound. False if it stays silent: switched off in Settings, or held back by a recording.
     @discardableResult func play() -> Bool {
-        guard !Sound.heldBack, UserDefaults.standard.bool(forKey: Prefs.effects),   // on unless switched off in Settings: it starts on (Prefs)
+        guard Sound.effectsAllowed,
               let sound = Sound.ready[self] ?? nil else { return false }
         sound.stop()   // asked for again before it ended: it starts over
         return sound.play()
@@ -43,8 +49,9 @@ enum Sound: CaseIterable {
 
     /// The sound as a WAV file in memory: 44,100 samples a second, one channel, 16 bits each.
     var wave: Data {
-        let rate = 44100.0
+        let rate = Double(PCM16.sampleRate)
         var samples: [Int16] = []
+        samples.reserveCapacity(Int(length * rate))
         for tone in tones {
             var turn = 0.0
             for i in 0..<Int(tone.length * rate) {
@@ -56,12 +63,23 @@ enum Sound: CaseIterable {
                 turn += 2 * .pi * (tone.from + (tone.to - tone.from) * along) / rate   // the pitch slides evenly from one end to the other
             }
         }
-        var data = Data()
+        return PCM16.wave(samples, channels: 1)
+    }
+}
+
+/// All supported Macs store 16-bit PCM samples in WAV's little-endian order.
+enum PCM16 {
+    static let sampleRate = 44_100
+
+    static func wave(_ samples: [Int16], channels: UInt16) -> Data {
+        let bytesPerFrame = channels * 2
+        let sampleBytes = samples.count * 2
+        var data = Data(capacity: 44 + sampleBytes)
         func put<Number: FixedWidthInteger>(_ value: Number) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
-        data.append(contentsOf: "RIFF".utf8); put(UInt32(36 + samples.count * 2)); data.append(contentsOf: "WAVEfmt ".utf8)
-        put(UInt32(16)); put(UInt16(1)); put(UInt16(1)); put(UInt32(rate)); put(UInt32(rate) * 2); put(UInt16(2)); put(UInt16(16))
-        data.append(contentsOf: "data".utf8); put(UInt32(samples.count * 2))
-        samples.forEach { put($0) }
+        data.append(contentsOf: "RIFF".utf8); put(UInt32(36 + sampleBytes)); data.append(contentsOf: "WAVEfmt ".utf8)
+        put(UInt32(16)); put(UInt16(1)); put(channels); put(UInt32(sampleRate)); put(UInt32(sampleRate) * UInt32(bytesPerFrame)); put(bytesPerFrame); put(UInt16(16))
+        data.append(contentsOf: "data".utf8); put(UInt32(sampleBytes))
+        samples.withUnsafeBytes { data.append(contentsOf: $0) }
         return data
     }
 }

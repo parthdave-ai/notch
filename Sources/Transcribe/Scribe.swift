@@ -59,6 +59,44 @@ enum Scribe {
         return (apps + commands).first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
+    /// Scribe reports the installed model as "scribe <version> (<model>)".
+    static func model(inVersionLine line: String) -> String? {
+        let line = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard line.hasPrefix("scribe "), let start = line.range(of: " ("), line.hasSuffix(")") else { return nil }
+        let name = line[start.upperBound..<line.index(before: line.endIndex)].trimmingCharacters(in: .whitespaces)
+        return name.isEmpty ? nil : name
+    }
+
+    actor ModelInfo {
+        static let shared = ModelInfo()
+        private var url: URL?
+        private var modified: Date?
+        private var probe: Task<String?, Never>?
+
+        func name() async -> String? {
+            guard let program = Scribe.program else { return nil }
+            let date = (try? program.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            if let probe, url == program, modified == date { return await probe.value }
+            url = program
+            modified = date
+            let reader = Task<String?, Never> {
+                do {
+                    for try await line in Scribe.lines(["--version"], at: program) {
+                        if let name = Scribe.model(inVersionLine: line) { return name }
+                    }
+                } catch {}
+                return nil
+            }
+            probe = reader
+            let timeout = Task {
+                try await Task.sleep(for: .seconds(2))
+                reader.cancel()
+            }
+            defer { timeout.cancel() }
+            return await reader.value
+        }
+    }
+
     /// The notch's word for what Scribe is doing, by Scribe's number for it.
     static func stage(_ number: Int) -> String {
         switch number {
@@ -128,7 +166,7 @@ enum Scribe {
 
     /// Starts Scribe's program with `arguments` and gives back what it prints, a line at a time, until it ends.
     /// A program that ends badly ends the lines with `Ended`. Letting go of the lines early ends the program.
-    private static func lines(_ arguments: [String]) -> AsyncThrowingStream<String, Error> {
+    private static func lines(_ arguments: [String], at program: URL? = Scribe.program) -> AsyncThrowingStream<String, Error> {
         AsyncThrowingStream { lines in
             guard let program else { return lines.finish(throwing: Failure.missing) }
             let process = Process(), printed = Pipe()

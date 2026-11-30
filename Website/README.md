@@ -146,16 +146,7 @@ a bay is `.pair__name` over `.pair__line` (15/600 over 14/400), along a bay's fo
 
 ## Where every number on the page comes from
 
-Recount when the code changes. The app's repository is `Desktop/Projects/Notch`; the reports are in
-`Desktop/Notch/Reports`. Counted on 17 Nov 2026, in the working tree: the TRANSCRIBE tool (`Sources/Transcribe`) is
-new and not yet committed, so everything said about it may still change.
-
-- **71 Swift files, 0 libraries, 0 network calls** (`#source`): `find Sources -name '*.swift' | wc -l` (62 of them
-  committed, `git ls-files 'Sources/*.swift'`; the other 9 are `Sources/Transcribe`), in the folders App, Capture,
-  Dictation, Keys, Panel, Recording, Settings, Shared, Style, Transcribe and Windows (the tree in `#source` shows them).
-  Every `import` is one of Apple's frameworks; `Package.swift` exists only for the tests (22 files, 109 tests; 20 and 88
-  committed). `scripts/rules.sh` checks the source, and the built app, for network code. Version 0.9.0 (`VERSION`);
-  built, `Notch.app` is 3.6 MB with Transcribe (3.0 MB at the last commit, `488a44f`).
+- **Source and dependencies.** Notch is written in Swift using Apple frameworks. `Package.swift` defines the logic test suite. `scripts/rules.sh` checks the source and built app for network code. See `VERSION` for the packaged version.
 - **Apple silicon, macOS 26 or later** (hero, `#download`): `Resources/Info.plist`, `LSMinimumSystemVersion` 26.0;
   `build.sh` builds for `arm64-apple-macos` at that version. Used every day on one Mac only: a 14-inch MacBook Pro,
   M1 Pro, macOS 27.
@@ -166,23 +157,17 @@ new and not yet committed, so everything said about it may still change.
   presses (FREE, then the app).
 - **Capture.** `Sources/Capture/Card.swift`: the card stays 6 s; COPY, SHOW, COMPRESS. `Sources/Capture/Tools.swift`:
   file names ("Shot <date>.png", "Rec <date>.mp4"). **78% smaller**: measured once, on a 31-minute 3K recording of a
-  call, and written down where the setting was chosen (`Sources/Capture/Compress.swift`); the demo's sizes keep that
+  call, and written down where the setting was chosen (`Sources/Compress/Compress.swift`); the demo's sizes keep that
   ratio and are made up. **0 uploads**: no network code.
 - **Dictation.** `Reports/Dictation research - results.tsv`, M1 Pro, 13 Nov 2026, on short clips outside the app:
   the final text is ready **0.19 s** (median) after the last sound; the first words come about 1 s after starting;
   1.4% of words wrong on clean read speech, 4.3% across all 97 clips. INCOGNITO (`Sources/Shared/Clipboard.swift`): the
   text is marked so clipboard managers that honour the mark skip it, and it is gone from the clipboard within 90 s.
-- **Windows.** `Sources/Windows/Place.swift`: ten places. **51 ms** from lift to landed: the swipe rig's median for a
-  plain move, 14 Nov 2026 (`Reports/Window snapping - final report.md`; its grain is 5 ms).
+- **Windows.** `Sources/Windows/Place.swift` defines ten placements and a 180 ms settling time. `Pointer.swift` draws the dashed destination outline. In the demo, the arrow remains visible over the title bar.
 - **Shortcuts and what starts on.** `Sources/Shared/Prefs.swift`: ⌃⌥S, ⌃⌥T, ⌃⌥R, and ⌃⌥⇧⌘D for DICTATE, which
   Settings prints as ⇪D; CAPS LOCK IS HYPER KEY and SWIPE TITLE BARS start off and need Accessibility; INCOGNITO starts
   off; everything else starts on.
-- **Transcribe.** The app's `README.md` (TRANSCRIBE) and `Sources/Transcribe`: TRANSCRIBE sits between DICTATE and
-  MIRROR (`Sources/Panel/Readouts.swift`; its picture is SCRIBE in `Glyphs.swift`, `#g-scribe` here). The work is done
-  on the Mac by Scribe, a separate free app (https://github.com/WHATDOESTHEFOXSAY2U/scribe); without it TRANSCRIBE
-  hides; links also need yt-dlp. The first time ever, Scribe fetches its speech models, about 1 GB
-  (`Sources/Transcribe/Scribe.swift`, GETTING MODEL). Notch itself has no network code: it starts Scribe and reads what
-  it prints.
+- **Transcribe.** The demo follows a local recording through Scribe. Notch can also transcribe files with compatible local Whisper or Parakeet weights. Scribe handles links through yt-dlp and supplies speaker labels. The transcript card saves the text on the Desktop.
 - **The panel, the strip, the card, the swipe picture**: their sizes are the app's own, in `Sources/Panel/Console.swift`,
   `Sources/Dictation/Wings.swift`, `Sources/Capture/Card.swift` and `Sources/Windows/Pointer.swift`; colours and the
   grey in `Sources/Style/Style.swift`.
@@ -191,30 +176,14 @@ new and not yet committed, so everything said about it may still change.
 
 ## Before publishing
 
-- **The two addresses.** Every link marked `data-download` points at `#download` and every link marked `data-repo` at
-  `#source` until there is a release and a public repository. Then give the download card's button the release's
-  address (the repository's latest release) and every `data-repo` link the repository's (the one with
-  `data-repo-path="CONTRIBUTING.md"` that file's). The nav's and the hero's Download keep leading to the card on
-  purpose: the card carries the first-open line, and macOS blocks the app the first time it opens. This lists what
-  still points inside the page; afterwards it must print only those two:
-  `grep -n 'data-download\|data-repo' index.html | grep 'href="#'`
-- **The license.** The repository has none yet; the owner decides. The page says "Open source" and names no license.
-  Once a `LICENSE` file exists, name it in `#source` or the footer.
-- **The name.** It is not final in the app's repository. It appears in the title, both descriptions, `og:site_name`,
-  the picture's alt text and the page's words.
-- **The page's own address.** Add `<meta property="og:url" content="https://…/">` and
-  `<link rel="canonical" href="https://…/">` to the head, and make `og:image` absolute (`https://…/assets/og.png`).
+- **Download and source links.** The nav and hero point to the download card. Its button links to `Notch.app.zip` on the canonical repository’s main branch. Repository links point to `parthdave-ai/notch`.
 - **The link's picture.** Render `assets/og.png` again from the finished page, served as in the first paragraph:
   ```sh
   node lab/shot.mjs http://localhost:4173/ --w 1440 --h 756 --dpr 0.8333334 --reduced --wait 1500 --out assets/og --eval "const s = document.createElement('style'); s.textContent = '.nav,.skip,.pill,.hero__cta,.hero__fine,.hero__hint{display:none!important}.hero{padding-top:64px!important}'; document.head.append(s); dispatchEvent(new Event('resize')); document.querySelectorAll('.mbar__clock').forEach(e => { e.textContent = Kit.clock(new Date(2026, 10, 17, 9, 41)); }); await new Promise(r => setTimeout(r, 600));"
   ```
   It is the hero at 1440 wide with Reduce Motion (its still frame: the panel open), without the nav and the buttons,
   the clock at 9:41, scaled to 1200 × 630. Check it by eye, and keep `og:image:alt` true to it.
-- **The two speeds.** 0.19 s and 51 ms were measured on 13 and 14 Nov 2026; the recogniser and the swipe code changed on
-  16 Nov. Run both rigs again on the build that ships and write the commit here. Until then the page says
-  "51 ms, measured" or "about 50 ms".
-- **Recount** on the day: the Swift files, the tests and the size, once TRANSCRIBE is committed (and the tree in
-  `#source` with it); run `scripts/rules.sh`; read TRANSCRIBE's lines on the page against the app's README again.
+- **Benchmarks.** The 0.19 s dictation result was measured with Apple Speech on 13 Nov 2026. Local model speed depends on the weights and the Mac.
 - **Safari.** The page was checked in Chrome only. Open it in Safari at 390, 820 and 1440 before publishing.
 - **"First open: Privacy & Security › Open Anyway"** (`#download`) holds while releases are signed ad hoc and not
   notarized. If they are ever notarized, remove the line, and let the nav's and the hero's Download download.

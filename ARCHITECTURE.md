@@ -69,6 +69,7 @@ in the settings, and which calls are not in Apple's published SDK.
 - `Glyphs.swift`: the small pictures, drawn from lines and blocks on a 16-point grid: one for each tool, the
   recording strip's, and TRANSCRIBE's two large keys.
 - `Sounds.swift`: the app's sounds, short sine tones made at launch; silent while recording or when switched off.
+- `SnapSound.swift` synthesizes and caches ten stereo cues. A confirmed window action or a user-initiated practice snap plays its cue through the same Sound Effects preference.
 
 **Panel**
 - `Console.swift`: the black shape on the notch: closed, open, dictating, the COPIED band, transcribing (the meter, the
@@ -88,7 +89,9 @@ in the settings, and which calls are not in Apple's published SDK.
 - `SettingsView.swift`: the Settings window: a switch for each part, PERMISSIONS, COPY REPORT and the version line,
   the shortcuts, the hyper key, swiping, dictation, recording, START AT LOGIN, INCOGNITO and QUIT; a switch that waits
   for a permission is tried every second, and while the window is open the permissions are read again every second.
-- `SettingsPreview.swift`: the drawing of the open panel at the top of Settings, with made-up readings.
+- `SettingsPreview.swift`: the pinned MacBook display uses the shared panel gauges and toolbar cells with example readings and the user’s enabled parts.
+- `KeyboardPreview.swift`: the Hyper Key page draws a US ANSI MacBook keyboard in the header. Its lights follow the existing switch and event-tap readiness.
+- `SnapGuide.swift` and `PracticeSurface.swift`: the tutorial animates two fingertips and captures local gestures that begin on its sample title bar. Gesture previews and placements are drawn inside Settings.
 - `LoginItem.swift`: START AT LOGIN, through macOS's login item; only a copy in an Applications folder is added.
 
 **Capture**
@@ -100,7 +103,7 @@ in the settings, and which calls are not in Apple's published SDK.
 - `Region.swift`: a rectangle on one screen, as ScreenCaptureKit wants it; a still picture of it, and PNG data.
 - `ReadText.swift`: reads the text in a picture with Vision, keeping lines, indents and columns; `warmReader`.
 - `TextLayout.swift`: the arithmetic of text reading: columns, indents, arrows.
-- `Card.swift`: the card a finished SHOT or REC shows at the bottom left: COPY, SHOW, ×, and COMPRESS.
+- `Card.swift` presents the saved screenshot or recording at the bottom left. The recording card offers copying, compression, Finder and a native save panel. `RecordingCopy.swift` stages exports beside their destination before publishing them.
 
 **Compress**
 - `Compress.swift`: the smaller copy of a video, written by the Mac's own encoders (HEVC, or H.264 for WhatsApp): of a
@@ -122,6 +125,10 @@ in the settings, and which calls are not in Apple's published SDK.
 
 **Dictation**
 - `Dictation.swift`: DICTATE: the microphone, the words as they come, stopping, delivering the text.
+- `DictationModel.swift` selects a microphone recognizer independently of recording transcription. Apple streams
+  its results. `LocalDictation.swift` converts the same mixed input into mono PCM, writes private WAV phrases on
+  a worker and sends them in order to the selected recording provider. Stopping drains the tail and cancellation
+  removes the recordings. The session owns its model and ignores results arriving after cancellation.
 - `Recognizer.swift`: one dictation's line to Apple's on-device speech engine: sound in, text out.
 - `Loudness.swift`: how loud the microphone is, for the wings.
 - `Paste.swift`: where the finished text goes: the clipboard and, with Accessibility, ⌘V in the text box in front.
@@ -129,11 +136,16 @@ in the settings, and which calls are not in Apple's published SDK.
 - `Ordinals.swift`: "1st" back to "first", except beside a month.
 - `MacSound.swift`: HEAR THE MAC'S SOUND TOO: a Core Audio tap on what the Mac plays.
 - `Backlog.swift`: carries the Mac's sound from Core Audio's thread to the microphone's.
+- `MicrophoneSession.swift` switches the decoder under the running microphone tap and publishes each decoder’s results in capture order.
 - `Wings.swift`: what the notch shows while you dictate (`Wings`), and the band after it (`Copied`).
 
 **Transcribe**
 - `Transcribe.swift`: TRANSCRIBE: takes a pasted link, a chosen file or a drop; the recordings waiting their turn;
   what the notch shows of the one in hand; saving each `.txt` transcript on the Desktop; stopping; the watch on drags near the notch.
+- `RecordingModel.swift` persists a recording engine and weights path. Each queue entry snapshots the model and
+  speaker setting. Implement `RecordingTranscriber` and register an engine to extend the chooser and queue.
+- `FileTranscriber.swift` normalizes local audio in a private temporary folder and runs the chosen Whisper or
+  Parakeet executable. Cancellation waits for child exit before cleaning up. Scribe retains link and playlist support.
 - `Scribe.swift`: the separate app that does the work: where its program is, starting it for one recording or for a
   channel's list, reading the lines it prints, ending it.
 - `Transcript.swift`: what Scribe hands back, and what Notch makes of it: the text, the file's name, the word
@@ -165,7 +177,7 @@ in the settings, and which calls are not in Apple's published SDK.
 - `Layout.swift`: whether a window is the title strip of a full-screen window, `TitleBar` rules restricting swipes
   strictly to the top title-bar section of real top-level resizable standard windows (never sub-windows, tabs, sidebars
   or content), and `SwipeMath` polar swipe cones and hysteresis.
-- `Pointer.swift`: the small picture that stands in for the pointer during a swipe.
+- `Pointer.swift` draws the destination outline in a click-through panel. On release, Core Animation moves the outline while the placement queue handles the window.
 - `Bars.swift`: verifies through Accessibility that a point is strictly on the top section of a real standard window.
 - `WindowList.swift`: the windows on screen, front to back, from the window server.
 - `Spaces.swift`: whether a display shows a full-screen Space.
@@ -258,8 +270,8 @@ be lost.
 | `hidden` | "" | the parts switched off, e.g. "CAM,FAN" |
 | `incognito` | false | INCOGNITO |
 | `effects` | true | SOUND EFFECTS |
-| `hyper` | false | CAPS LOCK IS HYPER KEY |
-| `swipe` | false | SWIPE TITLE BARS |
+| `hyper` | false | Hyper Key |
+| `swipe` | false | Window Snapping |
 | `shortcut.SHOT`, `.TEXT`, `.REC`, `.DICT` | ⌃⌥S, ⌃⌥T, ⌃⌥R, ⇪D | each shortcut, as "key code,modifiers,label" |
 | `paste` | true | PASTE INTO ACTIVE TEXT BOX |
 | `hush` | true | MUTE THE MAC WHILE DICTATING |
@@ -282,7 +294,6 @@ still starts Notch, and the part falls back as the last column says.
 | Call | Used by | For | Without it |
 |---|---|---|---|
 | `_CGSDefaultConnection`, `CGSManagedDisplayGetCurrentSpace`, `CGSGetActiveSpace`, `CGSSpaceGetType` | `Spaces` | whether a display shows a full-screen Space | "not full screen" |
-| `CGSSetConnectionProperty` ("SetsCursorInBackground") | `Pointer` | hiding the arrow during a swipe | the arrow stays visible |
 | `_AXUIElementGetWindow` | `Windows` | a window's number | windows are found by their frames |
 | `MTActuatorCreateFromDeviceID`, `MTActuatorOpen`, `MTActuatorClose`, `MTActuatorActuate` (MultitouchSupport) | `Knock` | the knocks | the public haptic call |
 | `TCCAccessPreflight` (TCC) | `MacSound`, `Permissions` (PERMISSIONS in Settings; the RESTART key, through `Permissions.screenNeedsRestart`, from `Tools.run`) | whether a permission is given, without asking | `MacSound` simply tries; `Permissions` tells SCREEN and ACCESSIBILITY only ON or OFF, and SYSTEM AUDIO not at all; no RESTART key: after allowing Screen Recording, quit Notch and open it again |

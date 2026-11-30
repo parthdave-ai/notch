@@ -82,7 +82,7 @@
     <div class="nav__end">
       <button class="nav__sw nav__sound" id="sound" type="button" aria-pressed="false" title="Play the app’s own sounds on this page"><i class="lamp"></i><span>Sound</span></button>
       <button class="nav__sw" type="button" data-motion aria-pressed="true" title="Play or pause every demo on this page"><i class="lamp"></i><span>Motion</span></button>
-      <a class="btn btn--ghost btn--sm" href="https://github.com/WHATDOESTHEFOXSAY2U/notch" data-repo><svg class="glyph" aria-hidden="true"><use href="#g-code"/></svg>Source</a>
+      <a class="btn btn--ghost btn--sm" href="https://github.com/parthdave-ai/notch" data-repo><svg class="glyph" aria-hidden="true"><use href="#g-code"/></svg>Source</a>
       <a class="btn btn--sm" href="#download" data-download>Download</a>
     </div>
   </div>
@@ -100,7 +100,7 @@
     <p class="hero__lede">Live system numbers, screen capture, dictation, transcripts, window&nbsp;snapping and more. <b>Free, and open for anyone to build on.</b></p>
     <div class="hero__cta">
       <a class="btn btn--lg" href="#download" data-download>Download for Mac</a>
-      <a class="btn btn--ghost btn--lg" href="https://github.com/WHATDOESTHEFOXSAY2U/notch" data-repo><svg class="glyph" aria-hidden="true"><use href="#g-code"/></svg>View source</a>
+      <a class="btn btn--ghost btn--lg" href="https://github.com/parthdave-ai/notch" data-repo><svg class="glyph" aria-hidden="true"><use href="#g-code"/></svg>View source</a>
     </div>
     <p class="micro hero__fine">Apple silicon · macOS 26 or later</p>
   </div>
@@ -221,8 +221,7 @@
         <span class="mod__line pair__line">Talk. It types. Nothing is sent.</span>
       </a>
 
-      <!-- 04: the picture that stands in for the pointer during a swipe (Pointer.swift: 26 by 17, a 1.5 white edge), twice its
-           size, with the left half lit -->
+      <!-- 04: the left-half layout -->
       <a class="mod rv" href="#windows">
         <span class="mod__well" aria-hidden="true"><span class="mod__pic pic-win"><i></i></span></span>
         <span class="mod__name pair__name"><svg class="glyph" aria-hidden="true"><use href="#g-win"/></svg>Windows</span><span class="mod__n" aria-hidden="true">04</span>
@@ -723,10 +722,10 @@ West   1,105  1,330</pre>
     <header class="seg__head rv">
       <p class="seg__kicker"><span class="seg__no">03</span><svg class="glyph" aria-hidden="true"><use href="#g-dict"/></svg><span class="seg__name">Dictation</span></p>
       <h2 class="seg__title" id="dictation-t">Talk. <span>It types.</span></h2>
-      <p class="seg__lede">Apple’s speech recognition, running on your Mac. Nothing is sent.</p>
+      <p class="seg__lede">Choose Apple Speech, Scribe, Whisper or Parakeet in the live dictation strip. Speech is processed on your Mac.</p>
       <dl class="seg__facts">
-        <div><dt>Words right on clean read speech</dt><dd>98.6<span>%</span></dd></div>
-        <div><dt>Text ready after you stop</dt><dd>0.19<small>s</small></dd></div>
+        <div><dt>Apple Speech on clean read speech</dt><dd>98.6<span>%</span></dd></div>
+        <div><dt>Apple Speech after stopping</dt><dd>0.19<small>s</small></dd></div>
       </dl>
       <p class="seg__chips dc-how">Press <span class="dc-cell"><svg class="glyph" aria-hidden="true"><use href="#g-dict"/></svg>DICTATE</span> in the panel, or <span class="keys"><kbd class="kc dc-caps"><svg class="glyph" aria-hidden="true"><use href="#g-key"/></svg>caps lock</kbd><kbd class="kc">D</kbd></span> <span class="dc-how__when">once the <a href="#keys">hyper key</a> is on.</span></p>
     </header>
@@ -830,7 +829,7 @@ West   1,105  1,330</pre>
       <p class="seg__lede">Two fingers on its title bar, then swipe toward where it should go.</p>
       <dl class="seg__facts">
         <div><dt>Gestures</dt><dd>10</dd></div>
-        <div><dt>From lift to landed</dt><dd>51<small>ms, measured</small></dd></div>
+        <div><dt>Outline settling time</dt><dd>180<small>ms</small></dd></div>
       </dl>
       <p class="seg__chips"><span class="chip">Needs a trackpad</span><span class="chip">Off until you switch it on</span><span class="chip">Needs Accessibility</span></p>
     </header>
@@ -839,11 +838,7 @@ West   1,105  1,330</pre>
         <h3 class="bay__name vh" id="windows-bay">Try the ten gestures</h3>
         <div class="bay__stage wn-stage">
 
-          <!-- The screen, first and largest: one window, its title bar, the pointer. Everything on it is drawn in the Mac's own
-               points on a 1512 × 982 sheet (.wn-sheet) and scaled as one. While two fingers swipe, the pointer becomes a small
-               picture of the screen; nothing else is drawn, on the window or anywhere. The window is a saved TextEdit file
-               (an untitled one with words in it would ask to be saved before a pinch could close it); its words are the
-               plan the Dictation demo dictates. -->
+          <!-- A saved TextEdit document on the illustrated desktop. The outline shows where the swipe will land. -->
           <div class="wn-view">
             <div class="wn-mac" aria-hidden="true">
               <div class="wn-screen">
@@ -864,10 +859,8 @@ West   1,105  1,330</pre>
                     <span class="wn-dock-min"><b><i></i></b></span>
                     <svg class="wn-bin" viewBox="0 0 48 48"><path d="M11.5 13.5 14.4 37.2Q24 41.6 33.6 37.2L36.5 13.5"/><ellipse cx="24" cy="13.5" rx="12.5" ry="3.6"/><path d="M18 17.6 19.2 38.4M24 18.2V39.4M30 17.6 28.8 38.4"/></svg>
                   </div>
-                  <span class="wn-ptr">
-                    <svg class="mptr" viewBox="0 0 14 20"><use href="#g-pointer"/></svg>
-                    <span class="wn-pic is-empty"><i></i></span>
-                  </span>
+                  <i class="wn-outline" hidden></i>
+                  <span class="wn-ptr"><svg class="mptr" viewBox="0 0 14 20"><use href="#g-pointer"/></svg></span>
                 </div>
               </div>
             </div>
@@ -1342,7 +1335,7 @@ West   1,105  1,330</pre>
            markup is the result, which is also the still frame. transcribe.js plays the rest. -->
       <article class="bay bay--auto tx rv" aria-labelledby="tx-t">
         <h3 class="bay__name vh" id="tx-t">Transcribing a video</h3>
-        <p class="vh">Interview.mov, a video of two people talking, is dragged from the Desktop onto the notch, which widens: Drop to Transcribe. A strip beside the notch shows Transcribing and how far it has got. Then a card: Transcribed, saved to Documents / Scribe, with Copy, Open and Show. Open shows the text in TextEdit, each speaker named: Speaker 1, Speaker 2.</p>
+        <p class="vh">Interview.mov, a video of two people talking, is dragged from the Desktop onto the notch, which widens: Drop to Transcribe. A strip beside the notch shows Transcribing and how far it has got. Then a card: Transcribed, saved to the Desktop, with Copy, Open and Show. Open shows the text in TextEdit, each speaker named: Speaker 1, Speaker 2.</p>
         <div class="bay__stage tx__stage" aria-hidden="true">
           <div class="tx__cv" data-app="text" data-n="idle">
             <div class="mbar">
@@ -1375,7 +1368,7 @@ West   1,105  1,330</pre>
             <!-- what TRANSCRIBE left (TranscriptCard.swift): bottom left, 14 from the corner, 300 wide; 6 seconds, waiting
                  while the pointer is on it -->
             <div class="tx-card is-in">
-              <div class="tx-card__top"><span class="tx-card__h">TRANSCRIBED</span><span class="tx-card__t">Interview</span><span class="tx-card__s">SAVED TO DOCUMENTS / SCRIBE</span></div>
+              <div class="tx-card__top"><span class="tx-card__h">TRANSCRIBED</span><span class="tx-card__t">Interview</span><span class="tx-card__s">SAVED TO DESKTOP</span></div>
               <div class="tx-card__keys"><span>COPY</span><span class="is-hot">OPEN</span><span>SHOW</span><span class="tx-card__x"><svg class="glyph"><use href="#g-x"/></svg></span></div>
               <i class="tx-card__line" style="--left:.5"></i>
             </div>
@@ -1408,7 +1401,7 @@ West   1,105  1,330</pre>
       </article>
       <!-- the honest part: what it needs, and what a link does -->
       <div class="tx-notes rv">
-        <p><b>Needs Scribe,</b> a free app that does the work. Without it, TRANSCRIBE&nbsp;hides.</p>
+        <p><b>Choose a model.</b> Scribe is the default. Local Whisper and Parakeet models can transcribe recordings on your&nbsp;Mac.</p>
         <p><b>A link?</b> Scribe fetches its sound, as a browser would; the words are still worked out on your&nbsp;Mac.</p>
         <p><b>The first time,</b> Scribe fetches its speech models: about&nbsp;1&nbsp;GB.</p>
       </div>
@@ -1509,7 +1502,7 @@ West   1,105  1,330</pre>
       <h2 class="seg__title" id="source-t">Read it. <span>Build on it.</span></h2>
       <p class="seg__lede">In the code a segment is a part: a&nbsp;gauge, a&nbsp;tool or a&nbsp;setting.</p>
       <dl class="seg__facts">
-        <div><dt>Swift files</dt><dd>71</dd></div>
+        <div><dt>Language</dt><dd>Swift</dd></div>
         <div><dt>Libraries</dt><dd>0</dd></div>
         <div><dt>Network calls</dt><dd>0</dd></div>
       </dl>
@@ -1572,16 +1565,15 @@ West   1,105  1,330</pre>
               </div>
             </li>
 
-            <!-- The repository's own three commands (CONTRIBUTING.md, "Build and run" and "Tests"), typed at a prompt. 109 is the
-                 number of @Test in Tests/LogicTests with Transcribe's two new files (88 at the last commit). -->
+            <!-- The build and verification commands from CONTRIBUTING.md. -->
             <li class="how__it">
               <p class="step"><span class="step__n" aria-hidden="true">3</span><span><code>./build.sh</code>, try it, send a pull&nbsp;request</span></p>
               <div class="how__pic">
                 <div class="kd tm">
                   <p class="kd__top" aria-hidden="true"><svg class="glyph"><use href="#mo-term"/></svg>Terminal</p>
                   <ul class="tm__list" aria-label="The commands">
-                    <li data-line><code>./build.sh</code> <span>makes Notch.app, in about 45&nbsp;s on an M1&nbsp;Pro</span></li>
-                    <li data-line><code>./test.sh</code> <span>runs 109 logic tests</span></li>
+                    <li data-line><code>./build.sh</code> <span>builds Notch.app</span></li>
+                    <li data-line><code>./test.sh</code> <span>runs the logic tests</span></li>
                     <li data-line><code>scripts/rules.sh</code> <span>checks the rules: no&nbsp;network code, no&nbsp;library</span></li>
                     <li class="tm__wait" aria-hidden="true"><code><span data-cmd></span><i class="kd__caret"></i></code></li>
                   </ul>
@@ -1601,8 +1593,8 @@ West   1,105  1,330</pre>
               <li><b class="pair__name">Off by default</b> <span class="pair__line">If it needs a permission or changes how the Mac&nbsp;behaves.</span></li>
             </ul>
             <div class="rl__cta">
-              <a class="btn" href="https://github.com/WHATDOESTHEFOXSAY2U/notch" data-repo><svg class="glyph" aria-hidden="true"><use href="#g-code"/></svg>View source</a>
-              <a class="btn btn--ghost" href="https://github.com/WHATDOESTHEFOXSAY2U/notch/blob/main/CONTRIBUTING.md" data-repo data-repo-path="CONTRIBUTING.md">Contributing guide<svg class="glyph" aria-hidden="true"><use href="#g-out"/></svg></a>
+              <a class="btn" href="https://github.com/parthdave-ai/notch" data-repo><svg class="glyph" aria-hidden="true"><use href="#g-code"/></svg>View source</a>
+              <a class="btn btn--ghost" href="https://github.com/parthdave-ai/notch/blob/main/CONTRIBUTING.md" data-repo data-repo-path="CONTRIBUTING.md">Contributing guide<svg class="glyph" aria-hidden="true"><use href="#g-out"/></svg></a>
             </div>
           </div>
           <footer class="bay__foot">
@@ -1629,17 +1621,17 @@ West   1,105  1,330</pre>
         <div class="get__cta">
           <!-- Shown by home.js on anything that is not a Mac: the share sheet, or the link copied. -->
           <button class="btn btn--lg get__send" type="button" hidden>Send the link to my Mac</button>
-          <a class="btn btn--lg" href="https://github.com/WHATDOESTHEFOXSAY2U/notch/releases/latest/download/Notch.dmg" data-download>Download for Mac</a>
-          <a class="btn btn--ghost btn--lg" href="https://github.com/WHATDOESTHEFOXSAY2U/notch" data-repo><svg class="glyph" aria-hidden="true"><use href="#g-code"/></svg>View source</a>
+          <a class="btn btn--lg" href="https://github.com/parthdave-ai/notch/raw/refs/heads/main/Notch.app.zip" data-download>Download for Mac</a>
+          <a class="btn btn--ghost btn--lg" href="https://github.com/parthdave-ai/notch" data-repo><svg class="glyph" aria-hidden="true"><use href="#g-code"/></svg>View source</a>
         </div>
         <p class="get__sent" role="status"></p>
-        <!-- What it needs, then what you get (VERSION; du -sh of the app with Transcribe: 3.6 MB; scripts/rules.sh) -->
+        <!-- Requirements for the packaged build. -->
         <ul class="get__facts micro" aria-label="Good to know">
-          <li>Apple silicon</li><li>macOS 26 or later</li><li>A notch is optional</li><li>Version 0.9</li><li>Under 4 MB</li><li>No network code</li>
+          <li>Apple silicon</li><li>macOS 26 or later</li><li>A notch is optional</li><li>No network code</li>
         </ul>
         <!-- The README's Install steps 3 and 4, in one sentence (in step 5 macOS asks once more, with the same button).
              It holds while releases are signed ad hoc and not notarized. -->
-        <p class="get__first">The first time, macOS says Apple could not verify it: click <b>Done</b>, then <b>Open&nbsp;Anyway</b> in System&nbsp;Settings&nbsp;› Privacy&nbsp;&amp;&nbsp;Security.</p>
+        <p class="get__first">Unzip the download and move Notch into Applications. If macOS blocks the first open, choose <b>Open&nbsp;Anyway</b> in System&nbsp;Settings&nbsp;› Privacy&nbsp;&amp;&nbsp;Security.</p>
       </div>
       <!-- What macOS asks, and when: the four permissions of the README's table that a person meets, in the page's own names
            (a capture is SHOT, TEXT or REC; the Mirror is MIRROR; pasting is PASTE INTO ACTIVE TEXT BOX). -->
@@ -1665,15 +1657,15 @@ West   1,105  1,330</pre>
 <!-- @seg foot -->
 <footer class="foot">
   <div class="wrap foot__in">
-    <p class="foot__brand"><img src="assets/icon-64.png" alt="" width="20" height="20" loading="lazy" decoding="async"><b>Notch</b><span class="foot__ver"><span>Version </span>0.9</span></p>
+    <p class="foot__brand"><img src="assets/icon-64.png" alt="" width="20" height="20" loading="lazy" decoding="async"><b>Notch</b></p>
     <div class="foot__note">
       <p>Readings, names and file sizes in the demos are made up. Speeds measured on an M1&nbsp;Pro, November&nbsp;2026.</p>
       <p>Built and used every day on one MacBook&nbsp;Pro (M1&nbsp;Pro, macOS&nbsp;27). Reports from other Macs are&nbsp;welcome.</p>
       <p>Recording or transcribing a call can need the other people’s consent where you&nbsp;live.</p>
     </div>
     <nav class="foot__links" aria-label="Footer">
-      <a href="https://github.com/WHATDOESTHEFOXSAY2U/notch" data-repo>Source</a>
-      <a href="https://github.com/WHATDOESTHEFOXSAY2U/notch/blob/main/LICENSE">MIT license</a>
+      <a href="https://github.com/parthdave-ai/notch" data-repo>Source</a>
+      <a href="https://github.com/parthdave-ai/notch/blob/main/LICENSE">MIT license</a>
       <a href="#top">Back to top</a>
     </nav>
   </div>

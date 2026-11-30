@@ -6,6 +6,15 @@ import Testing
 
 let screen = CGRect(x: 0, y: 0, width: 1, height: 1)
 
+@Test func previewAndPlacementSharePixelAlignedEdgesOnAnOffsetDisplay() {
+    let room = CGRect(x: -1513, y: -93, width: 1513, height: 947)
+    #expect(Place.left.frame(in: room).maxX == Place.right.frame(in: room).minX)
+    #expect(Place.topRight.frame(in: room).maxY == Place.lowRight.frame(in: room).minY)
+    let quarters: [Place] = [.topLeft, .topRight, .lowLeft, .lowRight]
+    #expect(quarters.map { $0.frame(in: room) }.reduce(.null) { $0.union($1) } == room)
+    #expect(Place.fill.frame(in: room) == room)
+}
+
 @Test func halvesMeetAndFillTheScreen() {
     #expect(Place.left.unit.maxX == Place.right.unit.minX)
     #expect(Place.left.unit.union(Place.right.unit) == screen)

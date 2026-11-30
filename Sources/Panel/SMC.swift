@@ -48,7 +48,9 @@ struct SMC {
     private func call(_ input: [UInt8]) -> [UInt8]? {
         guard connection != 0 else { return nil }
         var output = [UInt8](repeating: 0, count: 80), size = 80
-        return IOConnectCallStructMethod(connection, 2, input, 80, &output, &size) == kIOReturnSuccess ? output : nil
+        let status = IOConnectCallStructMethod(connection, 2, input, 80, &output, &size)
+        guard status == kIOReturnSuccess else { return nil }
+        return size < output.count ? Array(output.prefix(size)) : output
     }
 
     // The blocks, apart from the SMC, so they can be tested.
@@ -67,7 +69,7 @@ struct SMC {
     /// Whether the answer to command 9 says the key holds a 4-byte float ("flt "). A key the SMC does not have
     /// answers with a result other than 0.
     static func isFloat(_ output: [UInt8]?) -> Bool {
-        guard let output, output[40] == 0 else { return false }
+        guard let output, output.count > 40, output[40] == 0 else { return false }
         let size = output.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 28, as: UInt32.self) }
         let type = output.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 32, as: UInt32.self) }
         return size == 4 && type == 0x666C_7420   // "flt ", its four letters as one number
@@ -75,7 +77,8 @@ struct SMC {
 
     /// The value in the answer to command 5: a float at byte 48. Nil when the SMC gave none.
     static func value(_ output: [UInt8]?) -> Double? {
-        guard let output, output[40] == 0 else { return nil }
-        return Double(output.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 48, as: Float32.self) })
+        guard let output, output.count >= 52, output[40] == 0 else { return nil }
+        let value = Double(output.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 48, as: Float32.self) })
+        return value.isFinite ? value : nil
     }
 }

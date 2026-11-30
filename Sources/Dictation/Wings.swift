@@ -14,8 +14,21 @@ struct Wings: View {
 
     var body: some View {
         // Thirty times a second while dictating, and only then: the level, the type-on and the clock all move.
-        TimelineView(.animation(minimumInterval: 1 / 30)) { frame in
-            let shown = dictation.shown(at: frame.date)
+        VStack(spacing: 0) {
+            meterAndTranscript
+            DictationModelMenu(dictation: dictation)
+                .colorScheme(.dark)
+        }
+        .frame(width: notch.width + 2 * Wings.wing)
+        .font(mono(11)).foregroundStyle(.white).lineLimit(1)
+    }
+
+    private var meterAndTranscript: some View {
+        // Capture one layout per transcript/width change. Meter frames only reveal words in that layout.
+        let words = dictation.words
+        let starts = lineStarts(for: words)
+        return TimelineView(.animation(minimumInterval: 1 / 30)) { frame in
+            let shown = min(words.count, dictation.shown(at: frame.date))
             let lit = Int((dictation.loudness.now() * 12).rounded())
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
@@ -27,17 +40,22 @@ struct Wings: View {
                 HStack(spacing: 0) {
                     readout(shown)
                     Rectangle().fill(unlit).frame(width: 0.5)
-                    transcript(shown).padding(.horizontal, Wings.margin)
+                    if dictation.usesLocalModel, words.isEmpty {
+                        Text("Listening · text after pauses").foregroundStyle(gray)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Wings.margin)
+                    } else { transcript(words, starts: starts, shown: shown).padding(.horizontal, Wings.margin) }
                 }
                 .frame(height: 48)   // three lines
-                .padding(.bottom, 7)
+                .padding(.bottom, 3)
             }
         }
-        .frame(width: notch.width + 2 * Wings.wing)
-        .font(mono(11)).foregroundStyle(.white).lineLimit(1)
         .contentShape(Rectangle())
         .onHover { hot = $0 }
-        .onLongPressGesture(minimumDuration: 0) { dictation.toggle() }   // a press anywhere on the strip stops, like the shortcut
+        .onLongPressGesture(minimumDuration: 0) { dictation.toggle() }   // the model menu below has its own click target
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("Stop dictation")
+        .accessibilityAction { dictation.toggle() }
     }
 
     /// One wing: twelve blocks beside the notch, lit from the notch outward.
@@ -66,12 +84,8 @@ struct Wings: View {
         .background(hot ? .white : .clear)
     }
 
-    /// The last three lines of the transcript up to its `shown`th word, the older lines fainter.
-    private func transcript(_ shown: Int) -> some View {
-        let words = dictation.words
+    private func lineStarts(for words: [Word]) -> [Int] {
         let perLine = max(8, Int((notch.width + 2 * Wings.wing - Wings.cell - 2 * Wings.margin) / Wings.advance))
-        // Where each line starts. The whole transcript is wrapped from its first word every time, so a
-        // line that is full never changes again and the text does not shuffle as it grows.
         var starts = [0], used = 0
         for (i, word) in words.enumerated() {
             if used > 0, used + 1 + word.length > perLine {
@@ -81,6 +95,11 @@ struct Wings: View {
                 used += (used > 0 ? 1 : 0) + word.length
             }
         }
+        return starts
+    }
+
+    /// The last three lines of the transcript up to its `shown`th word, the older lines fainter.
+    private func transcript(_ words: [Word], starts: [Int], shown: Int) -> some View {
         let current = starts.lastIndex { $0 < shown } ?? 0   // the line the newest shown word is on
         return VStack(spacing: 0) {
             ForEach(max(0, current - 2)...current, id: \.self) { line in

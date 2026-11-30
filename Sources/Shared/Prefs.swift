@@ -13,6 +13,7 @@ enum Prefs {
     /// The key for a tool's global shortcut (SHOT, TEXT, REC, DICT), saved as "key code,modifiers,label".
     static func shortcut(_ tool: String) -> String { "shortcut." + tool }
     // Dictation.
+    static let dictationModel = "dictationModel"
     static let paste = "paste"           // the text goes into the text box you are in, not only onto the clipboard
     static let hush = "hush"             // the Mac's own sound is switched off while you dictate
     static let hear = "hear"             // what the Mac plays is written down as well
@@ -25,9 +26,11 @@ enum Prefs {
     static let camShape = "camShape"     // the camera tile's shape: 0 rectangle, 1 square, 2 circle
     static let camWidth = "camWidth"     // the camera tile's width, in points; 0 until the tile is first shown
     // Transcribing.
+    static let transcriptionModel = "transcriptionModel"
     static let speakers = "speakers"     // TRANSCRIBE tells who is speaking
     // Notes Notch leaves itself, so that the next launch can put things right after a crash. No defaults.
     static let capsLockIsF18 = "capsLockIsF18"   // Caps Lock is F18 because of Notch
+    static let capsLockMappings = "capsLockMappings"   // previous mappings keyed by HID service registry ID
     static let mutedOutput = "mutedOutput"       // the sound output Notch silenced, by its UID
     // Notes Notch leaves itself about what it has done once already, so it is not done again. No defaults.
     static let welcomed = "welcomed"             // the welcome card was shown
@@ -41,11 +44,11 @@ enum Prefs {
         hyper: false, swipe: false,
         // 6144 is Control and Option; 6912 is all four modifiers, which is what Caps Lock sends as a hyper key.
         shortcut("SHOT"): "1,6144,⌃⌥S", shortcut("TEXT"): "17,6144,⌃⌥T", shortcut("REC"): "15,6144,⌃⌥R", shortcut("DICT"): "2,6912,⇪D",
-        paste: true, hush: true, hear: false, clean: true,
+        dictationModel: "apple", paste: true, hush: true, hear: false, clean: true,
         quality: "BALANCED", fps: 60,
         option("CAM"): false, option("MIC"): false, option("SOUND"): true, option("CLICKS"): true,
         camShape: 0, camWidth: 0.0,
-        speakers: true,
+        speakers: true, transcriptionModel: "scribe",
     ]
 
     /// Puts every default in place, once, at launch. They live in memory only: nothing is written to disk.

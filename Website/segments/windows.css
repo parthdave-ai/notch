@@ -73,15 +73,12 @@
 #windows .is-full .wn-win::after { opacity: 0; }
 #windows .is-full .wn-bar { height: 0; box-shadow: none; }
 
-/* The pointer (.mptr), and the picture that takes its place while two fingers are down (Pointer.swift: 26 by 17 with a 1.5
-   edge, centred on the pointer, the arrow hidden). Both sit at the pointer's place on the sheet and are drawn at the page's own
-   size, not the sheet's: at the screen's scale neither could be read. They keep the Mac's proportion to each other: the
-   picture is as tall as the arrow. --u makes both a little smaller on a smaller screen (1 at 1440 wide, 2/3 on a phone). */
+/* Keep the arrow legible at the demo scale and outline the candidate on the desktop. */
+#windows .wn-outline { position: absolute; z-index: 8; pointer-events: none; box-sizing: border-box;
+  border: 3px dashed #fff; border-radius: 6px; background: rgba(255,255,255,.08);
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.35), 0 0 0 1px rgba(0,0,0,.35); }
 #windows .wn-ptr { --u: clamp(.66, calc(.4 + var(--k) * 1.2), 1); --wt: 0ms; position: absolute; z-index: 9; left: 0; top: 0; width: 0; height: 0; transform: translate(514px, 49px); transition: transform var(--wt) cubic-bezier(.45, 0, .2, 1); }
 #windows .wn-ptr .mptr { left: 0; top: 0; transform-origin: 1.3px 1.3px; transform: scale(calc(var(--u) / var(--k))); transition: opacity .1s; }
-#windows .wn-ptr .wn-pic { position: absolute; left: -14px; top: -9px; width: 28px; height: 18px; border-width: 1.5px; transform: scale(calc(var(--u) / var(--k))); opacity: 0; transition: opacity .1s; }
-#windows .wn-ptr.is-pic .mptr { opacity: 0; }
-#windows .wn-ptr.is-pic .wn-pic { opacity: 1; }
 
 /* named under the screen, where the control is below it and out of the eye's way (a phone) */
 #windows .wn-now { display: none; }

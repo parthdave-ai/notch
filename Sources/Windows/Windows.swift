@@ -30,16 +30,20 @@ enum Windows {
     /// The usable part of the screen at `pointer` (no menu bar, no Dock), measured from the top left of the main
     /// screen, as windows are placed. AppKit's screens are read on the main thread, so this is called there.
     static func room(at pointer: CGPoint, fallback: CGRect = .zero) -> CGRect {
-        guard let main = NSScreen.screens.first else { return .zero }
+        displayBounds(at: pointer, fallback: fallback).room
+    }
+
+    static func displayBounds(at pointer: CGPoint, fallback: CGRect) -> (screen: CGRect, room: CGRect) {
+        guard let main = NSScreen.screens.first else { return (.zero, .zero) }
         let height = main.frame.height
         func quartz(_ frame: CGRect) -> CGRect {
             CGRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)
         }
         let center = CGPoint(x: fallback.midX, y: fallback.midY)
-        let screen = NSScreen.screens.first { quartz($0.frame).insetBy(dx: -1, dy: -1).contains(pointer) }
+        let screen = NSScreen.screens.first { quartz($0.frame).contains(pointer) }
             ?? (fallback.width > 0 ? NSScreen.screens.first { quartz($0.frame).contains(center) } : nil)
             ?? main
-        return quartz(screen.visibleFrame)
+        return (quartz(screen.frame), quartz(screen.visibleFrame))
     }
 
     /// Sends `target` to `place`. `room` is the usable part of the screen the fingers were on, `lifted` when they came up.
@@ -85,62 +89,28 @@ enum Windows {
     /// or failing that the one with its frame. Accepts both `AXStandardWindow` and `AXFullScreenWindow` (which macOS
     /// sets while an AppKit window is in native full screen).
     private static func find(_ target: Target, among windows: [AXUIElement], of app: AXUIElement) -> (AXUIElement, CGWindowID, Bool)? {
-        windows.forEach { AXUIElementSetMessagingTimeout($0, limit) }   // the limit is per element, not per app
-        var match = PrivateCalls.windowNumber == nil ? nil : windows.first { number(of: $0) == target.number }
-        if match == nil, !target.followingEntry { match = windows.first { $0.frame.map { near($0, target.frame, within: 8) } ?? false } }
-        if let match {
-            let attrs = [kAXRoleAttribute, kAXSubroleAttribute, "AXFullScreen", kAXModalAttribute]
-                + (target.followingEntry ? ["AXSheets"] : [])
-            let facts = match.values(attrs)
-            let subrole = facts[1] as? String
-            let isFull = (facts[2] as? Bool) == true || subrole == "AXFullScreenWindow"
-            if (facts[0] as? String) == kAXWindowRole,
-               TitleBar.isStandardOrFullScreenSubrole(subrole, fullScreen: target.fullScreen || isFull),
-               (facts[3] as? Bool) != true,
-               !target.followingEntry || (facts[4] as? [AXUIElement])?.isEmpty != false,
-               !target.fullScreen || isFull {
-                return (match, target.number, isFull)
-            }
+        var match = target.window(in: windows, limit: limit)
+        if match == nil, target.fullScreen {
+            let front = [kAXMainWindowAttribute, kAXFocusedWindowAttribute].compactMap { app.element($0, limit: limit) }
+            match = target.window(in: front, limit: limit)
         }
-        guard target.fullScreen, !target.followingEntry else { return nil }
-        let pieces = [match?.frame, target.frame].compactMap { $0 }
-        // The main and focused windows first, then all the others: the app's main window may be on another display.
-        for full in [kAXMainWindowAttribute, kAXFocusedWindowAttribute].compactMap({ app.element($0, limit: limit) }) + windows {
-            let subrole = full.string(kAXSubroleAttribute)
-            let isFull = full.bool("AXFullScreen") == true || subrole == "AXFullScreenWindow"
-            guard full.string(kAXRoleAttribute) == kAXWindowRole,
-                  isFull,
-                  TitleBar.isStandardOrFullScreenSubrole(subrole, fullScreen: true),
-                  full.bool(kAXModalAttribute) != true,
-                  let whole = full.frame else { continue }
-            if pieces.isEmpty || pieces.contains(where: { $0.isTitleStrip(of: whole) || near($0, whole, within: 8) }) {
-                return (full, number(of: full) ?? target.number, true)
-            }
-        }
-        return nil
+        guard let match else { return nil }
+        let facts = match.values([kAXRoleAttribute, kAXSubroleAttribute, "AXFullScreen", kAXModalAttribute, "AXSheets"])
+        let subrole = facts[1] as? String
+        let full = (facts[2] as? Bool) == true || subrole == "AXFullScreenWindow"
+        guard (facts[0] as? String) == kAXWindowRole,
+              TitleBar.isStandardOrFullScreenSubrole(subrole, fullScreen: target.fullScreen || full),
+              (facts[3] as? Bool) != true, (facts[4] as? [AXUIElement])?.isEmpty != false,
+              !target.fullScreen || full else { return nil }
+        return (match, target.number, full)
     }
 
-    /// Re-locates `job.id` on `job.app` when an app replaces its `AXWindow` element while leaving full screen.
+    /// An app can replace its Accessibility element during a Space transition. Reacquire the same window,
+    /// even if the user has since focused a different window of that app.
     private static func reacquire(_ job: Job) -> AXUIElement? {
-        let windows = (job.app.value(kAXWindowsAttribute) as? [AXUIElement]) ?? []
-        windows.forEach { AXUIElementSetMessagingTimeout($0, limit) }
-        if PrivateCalls.windowNumber != nil, let byID = windows.first(where: { number(of: $0) == job.id }) {
-            return byID
-        }
-        guard !job.target.followingEntry else { return nil }
-        let candidates = [kAXMainWindowAttribute, kAXFocusedWindowAttribute].compactMap { job.app.element($0, limit: limit) } + windows
-        return candidates.first {
-            $0.string(kAXRoleAttribute) == kAXWindowRole
-                && TitleBar.isStandardOrFullScreenSubrole($0.string(kAXSubroleAttribute), fullScreen: true)
-                && $0.bool(kAXModalAttribute) != true
-        }
-    }
-
-    /// The window server's number for `window`, if it can be had.
-    private static func number(of window: AXUIElement) -> CGWindowID? {
-        guard let numbering = PrivateCalls.windowNumber else { return nil }
-        var id = CGWindowID(0)
-        return numbering(window, &id) == .success ? id : nil
+        let windows = job.app.value(kAXWindowsAttribute) as? [AXUIElement] ?? []
+        if let same = windows.first(where: { CFEqual($0, job.window) }) { return same }
+        return job.target.window(in: windows, limit: limit)
     }
 
     /// `fresh` means the window has just come out of full screen.
@@ -198,7 +168,7 @@ enum Windows {
         }
         // Fresh out of full screen, macOS may still put the window back where it was before as the Space transition
         // finishes: verify at 0.3 s and 0.65 s with a fresh Desktop `visibleFrame` and re-apply placement if moved.
-        guard let placed = place(job, showLanding: true), fresh else { return }
+        guard let placed = place(job, onLanding: { sound(job.place) }), fresh else { return }
         for delay in [0.3, 0.65] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                 let latestRoom = Windows.room(at: job.pointer, fallback: job.target.frame)
@@ -207,12 +177,17 @@ enum Windows {
                     var currentJob = job
                     if latestRoom.width > 0 { currentJob.room = latestRoom }
                     if let live = reacquire(currentJob) { currentJob.window = live }
-                    let want = targetFrame(for: currentJob)
+                    let want = currentJob.place.frame(in: currentJob.room)
                     guard let now = currentJob.window.frame, !near(now, want.width > 0 ? want : placed, within: 1) else { return }
                     place(currentJob)
                 }
             }
         }
+    }
+
+    /// Feedback follows the first confirmed result. Placement retries and changing the preview stay silent.
+    private static func sound(_ place: Place) {
+        DispatchQueue.main.async { if Swipe.running { SnapSound.play(place) } }
     }
 
     /// Waits for `change` (into or out of full screen) to be done, re-acquiring the window element if the app
@@ -279,11 +254,9 @@ enum Windows {
         let away = job.window.frame
         let asked = job.window.set("AXFullScreen", kCFBooleanTrue)
         guard asked == .success || asked == .cannotComplete else { return tell("NO FULL SCREEN", "a window would not go full screen", code: asked) }
-        settle(job, (CACurrentMediaTime(), true, away)) { settled, done in
+        settle(job, (CACurrentMediaTime(), true, away)) { _, done in
             guard done else { return tell("NO FULL SCREEN", "a window did not reach full screen in time") }
-            if let frame = settled.window.frame {
-                DispatchQueue.main.async { Pointer.land(in: frame, color: Place.full.color) }
-            }
+            sound(job.place)
         }
     }
 
@@ -304,7 +277,10 @@ enum Windows {
                 _ = job.window.set(kAXMinimizedAttribute, kCFBooleanTrue)
             }
             return false
-        }) { done in if !done { tell("WILL NOT MINIMISE", "a window did not minimise in time") } }
+        }) { done in
+            if done { sound(job.place) }
+            else { tell("WILL NOT MINIMISE", "a window did not minimise in time") }
+        }
     }
 
     /// Presses the window's own red button, so a document with unsaved changes still asks first, and a window in full
@@ -316,39 +292,32 @@ enum Windows {
         guard let button = job.window.element(kAXCloseButtonAttribute, limit: limit) else { return tell("WILL NOT CLOSE", "a window's close button was not found") }
         let before = Set(WindowList.numbers(onScreenFor: job.target.app))
         let pressed = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        var closed = false
         wait(job, most: 1.5, until: {
-            if kill(job.target.app, 0) != 0, errno == ESRCH { return true }   // closed, and its app quit
+            if kill(job.target.app, 0) != 0, errno == ESRCH { closed = true; return true }
             let now = Set(WindowList.numbers(onScreenFor: job.target.app))
-            if !now.contains(job.id) { return true }              // closed
-            if !now.subtracting(before).isEmpty { return true }   // the app is asking first
-            return false
+            closed = !now.contains(job.id)
+            return closed || !now.subtracting(before).isEmpty   // a new sheet may ask about saving
         }) { done in
+            if closed { sound(job.place) }
             // An app that did not answer the press in time and shows nothing may be busy: that is not a refusal.
             if !done, pressed != .cannotComplete { tell("WILL NOT CLOSE", "a window did not close", code: pressed) }
         }
     }
 
-    /// Exact whole-point target frame for `job` inside `job.room`.
-    private static func targetFrame(for job: Job) -> CGRect {
-        let room = job.room, unit = job.place.unit
-        func x(_ part: CGFloat) -> CGFloat { (room.minX + part * room.width).rounded() }
-        func y(_ part: CGFloat) -> CGFloat { (room.minY + part * room.height).rounded() }
-        return CGRect(x: x(unit.minX), y: y(unit.minY), width: x(unit.maxX) - x(unit.minX), height: y(unit.maxY) - y(unit.minY))
-    }
-
     /// Puts the window in its place exactly: each edge on a whole point and shared with the place next to it, the
     /// fewest changes sent (none when it is there already), read back and put right. Returns where it ended.
     @discardableResult
-    private static func place(_ job: Job, showLanding: Bool = false) -> CGRect? {
+    private static func place(_ job: Job, onLanding: (() -> Void)? = nil) -> CGRect? {
         let window = job.window, room = job.room, unit = job.place.unit
         func x(_ part: CGFloat) -> CGFloat { (room.minX + part * room.width).rounded() }
         func y(_ part: CGFloat) -> CGFloat { (room.minY + part * room.height).rounded() }
-        let want = targetFrame(for: job)
+        let want = job.place.frame(in: room)
         guard room.width > 0, let was = window.frame else { tell("WILL NOT MOVE", "a window did not say where it is, or there was no screen"); return nil }
         // Within a point is there: Chrome and Claude keep an odd height a point short (1070 for 1071), and asking them
         // again only makes them lay out their page for nothing.
         if near(was, want, within: 1) {
-            if showLanding { DispatchQueue.main.async { Pointer.land(in: was) } }
+            onLanding?()
             return was
         }
         // Some apps resize wrongly, or animate, while "enhanced user interface" (set by assistive apps) is on:
@@ -405,11 +374,7 @@ enum Windows {
             if let last = window.frame { currentFrame = last }
         }
         if !near(currentFrame.origin, at, within: 1) { tell("WILL NOT MOVE", "a window would not move", code: answer) }
-        if showLanding, near(currentFrame.origin, at, within: 1),
-           near(currentFrame, want, within: 1) || !near(currentFrame, was, within: 1) {
-            let landed = currentFrame
-            DispatchQueue.main.async { Pointer.land(in: landed) }
-        }
+        else if near(currentFrame, want, within: 1) || !near(currentFrame, was, within: 1) { onLanding?() }
         return currentFrame
     }
 

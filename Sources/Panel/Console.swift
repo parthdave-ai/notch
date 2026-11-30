@@ -24,10 +24,8 @@ struct Console: View {
 
     var body: some View {
         let switchedOff = Prefs.switchedOff(offNames)
-        let watched = colors.filter { !switchedOff.contains($0.key) }.values   // gauges switched off don't raise the warning line
-        let alert = watched.contains(red) ? red : watched.contains(amber) ? amber : nil
         // A dictation takes the notch over; when it stops, the COPIED band does for two seconds. INCOGNITO: neither.
-        let voice = dictation.started != nil && !incognito
+        let voice = (dictation.started != nil || dictation.finishingModel != nil) && !incognito
         let copied = voice || incognito ? nil : dictation.copied
         // TRANSCRIBE takes the notch too, whenever a dictation does not have it: the band that catches what is dragged
         // onto the notch, the strip while it works, and DONE for two seconds after the last recording.
@@ -51,7 +49,17 @@ struct Console: View {
 
         VStack(spacing: 0) {
             if voice {
-                Wings(dictation: dictation, notch: notch).transition(.opacity)
+                if let model = dictation.finishingModel {
+                    VStack(spacing: 4) {
+                        HStack {
+                            Text("TRANSCRIBING")
+                            Spacer()
+                            Button("CANCEL") { dictation.cancelFinishing() }.buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 12).frame(height: notch.height)
+                        Text(model).foregroundStyle(gray).padding(.bottom, 6)
+                    }.font(mono(11)).foregroundStyle(.white)
+                } else { Wings(dictation: dictation, notch: notch).transition(.opacity) }
                 if let status = tools.status { line(status, in: width) }   // a problem while dictating, such as the Mac's sound not being heard
             } else if let copied {
                 Copied(words: copied, done: dictation.done, pasted: dictation.pasted, notch: notch).transition(.opacity)
@@ -82,7 +90,7 @@ struct Console: View {
                 // notch on every side, so it can never make the notch look bigger than it is.
                 Color.clear.frame(height: notch.height - (open ? 0 : 1))
                 if open {
-                    Readouts(stats: stats, tools: tools, dictation: dictation, transcribe: transcribe, colors: colors, switchedOff: switchedOff)
+                    Readouts(stats: stats, tools: tools, dictation: dictation, transcribe: transcribe, switchedOff: switchedOff)
                         .allowsHitTesting(open)
                         .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                 } else if let status = tools.status {
@@ -103,17 +111,18 @@ struct Console: View {
         .onDrop(of: [.fileURL, .url, .plainText], delegate: Catch(transcribe: transcribe, shrink: shrink))
         .overlay(alignment: .bottom) {
             // The warning line floats just under the notch by itself, with no black behind it.
-            if !open, !taken, tools.status == nil, let alert {
-                Rectangle().fill(alert).frame(width: 44, height: 2).offset(y: 6).allowsHitTesting(false)
+            if !open, !taken, tools.status == nil {
+                GaugeWarning(stats: stats, switchedOff: switchedOff)
             }
         }
+        .onChange(of: offNames, initial: true) { _, names in stats.setHidden(Prefs.switchedOff(names)) }
         .onChange(of: hover.exits) { _, _ in
             shrink.left()   // folds dropped-video choices even when opened by a drop rather than a hover
         }
         .onChange(of: hover.inside) { _, inside in
             if !inside { shrink.left() }
             // The dictation strip looks after the pointer itself, and so does the meter, which offers STOP under it.
-            guard dictation.started == nil || incognito, transcribe.working == nil, shrink.working == nil else { return }
+            guard !voice, transcribe.working == nil, shrink.working == nil else { return }
             if inside, tools.busy || transcribe.dropping { return }
             stats.open = inside
             withAnimation(spring) { open = inside }
@@ -137,15 +146,6 @@ struct Console: View {
         .animation(spring, value: finished != nil)
         .animation(spring, value: closed)   // a line too long for the notch widens the shape as the COPIED band does
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-
-    /// The warning colour of each gauge that has a reading, by its name.
-    private var colors: [String: Color] {
-        // Battery warns when low and unplugged: amber at 20%, red at 10%.
-        let low = stats.charging ? 0 : 100 - (stats.battery ?? 100)
-        var colors = ["MEM": warning(Double(stats.pressure), 2, 4), "CPU": warning(stats.cpu, 70, 90), "BAT": warning(low, 80, 90)]
-        colors["TEMP"] = stats.temp.map { warning($0, 80, 95) }   // none without a sensor that answers
-        return colors
     }
 
     /// The closed shape's width: the notch's, or, for a status line too long for it, wider on both sides around the line,
@@ -172,4 +172,17 @@ struct Console: View {
     private static let advance = ("0" as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)]).width + 1
     /// How far a widened shape reaches past its line on each side.
     private static let margin: CGFloat = 12
+}
+
+/// Keep sampling updates confined to the gauges and the closed panel's warning line.
+private struct GaugeWarning: View {
+    let stats: Stats
+    let switchedOff: Set<String>
+
+    var body: some View {
+        let watched = stats.colors.filter { !switchedOff.contains($0.key) }.values
+        if let color = watched.contains(red) ? red : watched.contains(amber) ? amber : nil {
+            Rectangle().fill(color).frame(width: 44, height: 2).offset(y: 6).allowsHitTesting(false)
+        }
+    }
 }

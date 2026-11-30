@@ -13,6 +13,7 @@ struct Strip: View {
     let tools: Tools
     let session: Session
     private static let pictures = ["CAM": "FILM", "MIC": "DICT", "SOUND": "SOUND", "CLICKS": "CLICKS"]
+    private static let labels = ["CAM": "Camera overlay", "MIC": "Record microphone", "SOUND": "Record Mac audio", "CLICKS": "Show clicks"]
     static let fold: CGFloat = 2 + 3 * 24                                   // the three shape keys that unfold beside the camera key
     static let option: CGFloat = 28 + 2                                     // one option's key and the gap beside it
     private static let slot: CGFloat = 4 + 18 + 4 * 28 + 3 * 2 + fold + 9   // the edge, the grip, four options with their gaps, the shape keys, the line after them
@@ -35,6 +36,7 @@ struct Strip: View {
                     HStack(spacing: 2) {
                         ForEach(session.offered, id: \.self) { option in
                             Key(on: session.switchedOn.contains(option), lit: true) { session.toggle(option) } label: { cell(Strip.pictures[option]!) }
+                                .accessibilityLabel(Strip.labels[option] ?? option).help(Strip.labels[option] ?? option)
                             if option == "CAM", session.switchedOn.contains("CAM") {
                                 // The camera's shape, asked for the moment it is switched on: rectangle, square or circle.
                                 HStack(spacing: 0) {
@@ -42,6 +44,7 @@ struct Strip: View {
                                         Key(on: session.shape == shape, lit: true) { session.reshape(shape) } label: {
                                             Glyph(name: ["WIDE", "SQUARE", "ROUND"][shape]).frame(width: 24, height: 22)
                                         }
+                                        .accessibilityLabel(["Rectangular camera", "Square camera", "Circular camera"][shape])
                                     }
                                 }
                                 .overlay { Outline().allowsHitTesting(false) }
@@ -51,10 +54,10 @@ struct Strip: View {
                     }
                     Rectangle().fill(unlit).frame(width: 1, height: 14).padding(.horizontal, 4)
                 } else if session.paused == nil {
-                    Key { session.pause() } label: { cell("PAUSE") }.padding(.trailing, 2)
+                    Key { session.pause() } label: { cell("PAUSE") }.accessibilityLabel("Pause recording").help("Pause recording").padding(.trailing, 2)
                 } else {
                     // Paused: the triangle carries on. It is lit, because it is the key to press next.
-                    Key(on: true, lit: true) { session.pause() } label: { cell("PLAY") }.padding(.trailing, 2)
+                    Key(on: true, lit: true) { session.pause() } label: { cell("PLAY") }.accessibilityLabel("Resume recording").help("Resume recording").padding(.trailing, 2)
                 }
             }
             .frame(height: 22)   // as tall as a key, also when little is left in it
@@ -64,7 +67,7 @@ struct Strip: View {
 
             HStack(spacing: 2) {
                 Main(session: session) { tools.run(.rec) }
-                if started == nil { Key { tools.cancel() } label: { cell("X") } }
+                if started == nil { Key { tools.cancel() } label: { cell("X") }.accessibilityLabel("Cancel recording").help("Cancel recording") }
             }
             .padding([.trailing, .vertical], 4)
             .background(.black)
@@ -87,9 +90,11 @@ struct RecordingClock: View {
     let started: Date, paused: Date?
 
     var body: some View {
-        TimelineView(.periodic(from: started, by: 1)) { now in
-            let seconds = Int((paused ?? now.date).timeIntervalSince(started))
-            Text(Format.duration(seconds))
+        if let paused { Text(Format.duration(Int(paused.timeIntervalSince(started)))) }
+        else {
+            TimelineView(.periodic(from: started, by: 1)) { now in
+                Text(Format.duration(Int(now.date.timeIntervalSince(started))))
+            }
         }
     }
 }
@@ -130,5 +135,7 @@ private struct Main: View {
         .overlay { Outline(color: idle ? red : live && !hot ? red : .white) }
         .contentShape(Rectangle())
         .key($hot, action: action)
+        .accessibilityLabel(idle ? "Start recording" : "Stop recording")
+        .help(idle ? "Start recording" : "Stop recording")
     }
 }

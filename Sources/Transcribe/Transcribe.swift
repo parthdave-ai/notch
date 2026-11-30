@@ -1,14 +1,16 @@
 import AppKit
+import UniformTypeIdentifiers
 
 /// TRANSCRIBE: writes down what is said in a video or a sound file. It takes a link pasted from the clipboard, a file
-/// chosen in the panel, or either one dropped on the notch. The work itself is Scribe's, a separate app (see
-/// `Scribe`). This holds the recordings that wait their turn, shows the notch how far the one in hand is, and saves
+/// chosen in the panel, or either one dropped on the notch. The selected recording engine performs the work.
+/// This holds the recordings that wait their turn, shows the notch how far the one in hand is, and saves
 /// each finished transcript directly on the Desktop (like SHOT and REC) so it stays there even if the card is ignored.
 /// It lives outside the panel's views, which are thrown away each time the panel closes.
 @MainActor @Observable final class Transcribe {
     /// The recording in hand, as the notch shows it.
     struct Working: Equatable {
         var stage: String           // what is being done to it: DOWNLOADING, TRANSCRIBING and so on
+        var modelName: String? = nil
         var fraction: Double?       // how far that is, 0 to 1; nil when it cannot be measured
         var title = ""              // its name, once known
         var number = 1, count = 1   // which one it is, of how many
@@ -21,6 +23,34 @@ import AppKit
         case nothing                          // no link: the notch has said so
     }
 
+    private(set) var model = RecordingModel(saved: UserDefaults.standard.string(forKey: Prefs.transcriptionModel))
+    private(set) var scribeName: String?
+    func identifyScribe() async { scribeName = await Scribe.ModelInfo.shared.name() }
+
+    @ObservationIgnored private(set) var choosingWeights = false
+
+    /// The panel may fold when the picker opens. Its controller survives and hands keyboard focus back on dismissal.
+    func chooseWeights(for engine: RecordingModel.Engine, onSelect: ((RecordingModel) -> Void)? = nil) {
+        guard !choosingWeights else { return }
+        choosingWeights = true
+        let chooser = NSOpenPanel()
+        chooser.allowedContentTypes = [.init(filenameExtension: "bin") ?? .data]
+        chooser.canChooseDirectories = false
+        chooser.title = "Choose a " + engine.name + " model"
+        NSApp.activate(ignoringOtherApps: true)
+        chooser.begin { [self] result in
+            choosingWeights = false
+            if result == .OK, let file = chooser.url { (onSelect ?? select)(RecordingModel(engine: engine, file: file)) }
+            DispatchQueue.main.async { (NSApp.delegate as? AppDelegate)?.restoreFocus() }
+        }
+    }
+
+    func select(_ next: RecordingModel) {
+        if let issue = next.provider.setupIssue { return say(issue) }
+        model = next
+        UserDefaults.standard.set(next.saved, forKey: Prefs.transcriptionModel)
+    }
+
     var working: Working?   // nil when nothing is being transcribed
     var done: String?       // what the notch says for two seconds after the last one: "2,431 WORDS", "10 FILES"
     var near = false        // a recording or a link is being dragged close to the notch
@@ -31,7 +61,7 @@ import AppKit
 
     @ObservationIgnored var say: (String) -> Void = { _ in }     // shows a short line under the notch
     @ObservationIgnored var compresses: (NSPasteboard) -> Bool = { _ in false }   // whether a drag carries one video COMPRESS takes (`Shrink.video`)
-    @ObservationIgnored private var waiting: [Entry] = []
+    @ObservationIgnored private var waiting: [Queued] = []
     @ObservationIgnored private var job: Task<Void, Never>?      // works through `waiting`, one at a time
     @ObservationIgnored private var run = Run()
     @ObservationIgnored private var halted = false               // STOP was pressed, and Scribe's program is still going away
@@ -40,6 +70,12 @@ import AppKit
     @ObservationIgnored private var drags = (down: 0, seen: 0, wanted: false)   // see `dragged`
     @ObservationIgnored private var dragMonitor: Any?            // global drag monitor, installed once
     @ObservationIgnored private var localUpMonitor: Any?         // catches a mouse-up over a Notch window so `near` never sticks
+
+    private struct Queued {
+        let entry: Entry
+        let model: RecordingModel
+        let speakers: Bool
+    }
 
     /// One thing waiting its turn.
     private enum Entry {
@@ -74,6 +110,7 @@ import AppKit
     /// PASTE LINK: takes the link on the clipboard. One video starts at once; a channel or a playlist is handed back,
     /// for the panel to ask how many. The clipboard is read only here, at the press.
     func paste() -> Pasted {
+        guard model.provider.supportsLinks else { say("CHOOSE SCRIBE FOR LINKS"); return .nothing }
         guard let link = Link.web(in: NSPasteboard.general.string(forType: .string) ?? "") else {
             say("NO LINK ON THE CLIPBOARD")
             return .nothing
@@ -89,8 +126,8 @@ import AppKit
     /// A file picked from CHOOSE FILE's list, or a dropped video once TRANSCRIBE is chosen for it.
     func take(_ file: URL) { add([.recording(file.path, title: nil)]) }
 
-    /// Whether TRANSCRIBE can be offered at all: switched on, and Scribe on this Mac.
-    var ready: Bool { !Prefs.isSwitchedOff("SCRIBE") && Scribe.program != nil }
+    /// Whether TRANSCRIBE can be offered at all: switched on, with the selected engine ready.
+    var ready: Bool { !Prefs.isSwitchedOff("SCRIBE") && model.provider.setupIssue == nil }
 
     /// Whether what `board` carries is something for the notch: video or sound files or a link, to transcribe, or one
     /// video to compress. Nothing else makes the notch react. When Scribe is not installed yet, a dropped audio file or
@@ -144,21 +181,27 @@ import AppKit
     /// Puts recordings in line and starts on them, unless one is already in hand.
     private func add(_ entries: [Entry]) {
         guard !entries.isEmpty, !Prefs.isSwitchedOff("SCRIBE") else { return }
-        guard Scribe.program != nil else { return say("TRANSCRIBE NEEDS THE SCRIBE APP") }
+        let provider = model.provider
+        if let issue = provider.setupIssue { return say(issue) }
+        if !provider.supportsLinks, entries.contains(where: {
+            if case .recording(let input, _, _, _) = $0 { return !input.hasPrefix("/") }
+            return true
+        }) { return say("CHOOSE SCRIBE FOR LINKS") }
+        let speakers = provider.supportsSpeakers && UserDefaults.standard.bool(forKey: Prefs.speakers)
         fade?.cancel()
         done = nil
-        waiting += entries
+        waiting += entries.map { Queued(entry: $0, model: model, speakers: speakers) }
         if job != nil, !halted {
             working?.count = run.taken + recordingsWaiting   // more for the line: the count beside the name grows
             return
         }
         // The notch shows the work at once, a moment before Scribe says anything.
-        if case .recording(let input, _, _, _) = entries[0] { working = Working(stage: Scribe.stage(input.hasPrefix("/") ? 1 : 0), count: recordingsWaiting) } else { working = Working(stage: "READING LIST") }
+        if case .recording(let input, _, _, _) = entries[0] { working = Working(stage: Scribe.stage(input.hasPrefix("/") ? 1 : 0), modelName: model.label(scribeName: scribeName), count: recordingsWaiting) } else { working = Working(stage: "READING LIST") }
         if job == nil { begin() }   // a stopped job that is still winding up starts on these itself, in `wrapUp`
     }
 
     /// How many recordings wait their turn. A channel not yet opened out counts for none: nobody knows yet.
-    private var recordingsWaiting: Int { waiting.filter { if case .recording = $0 { true } else { false } }.count }
+    private var recordingsWaiting: Int { waiting.filter { if case .recording = $0.entry { true } else { false } }.count }
 
     /// Works through what waits, one recording at a time, until nothing does.
     private func begin() {
@@ -167,9 +210,10 @@ import AppKit
         let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Transcribing")
         job = Task {
             while !waiting.isEmpty, !Task.isCancelled {
-                switch waiting.removeFirst() {
-                case .list(let link, let limit): await open(link, limit: limit)
-                case .recording(let input, let title, let folder, let prefix): await transcribe(input, title: title, in: folder, prefix: prefix)
+                let item = waiting.removeFirst()
+                switch item.entry {
+                case .list(let link, let limit): await open(link, limit: limit, item: item)
+                case .recording(let input, let title, let folder, let prefix): await transcribe(input, title: title, in: folder, prefix: prefix, item: item)
                 }
             }
             ProcessInfo.processInfo.endActivity(awake)
@@ -180,14 +224,16 @@ import AppKit
 
     /// Opens a channel or a playlist out into its recordings, at the front of the line. Their texts go into a folder
     /// named after it on the Desktop, numbered in its order.
-    private func open(_ link: String, limit: Int) async {
+    private func open(_ link: String, limit: Int, item: Queued) async {
         working = Working(stage: "READING LIST", number: run.taken + 1, count: run.taken + 1 + recordingsWaiting)
         do {
             let list = try await Scribe.list(link, limit: limit)
+            try Task.checkCancellation()
             let items = list.items ?? [], digits = max(2, String(items.count).count)
             let folder = Transcribe.desktop.appending(path: Transcript.fileName(list.title ?? "Playlist"))
-            waiting.insert(contentsOf: items.enumerated().map { place, item in
-                .recording(item.url, title: item.title, folder: folder, prefix: String(format: "%0\(digits)d ", place + 1))
+            waiting.insert(contentsOf: items.enumerated().map { place, recording in
+                Queued(entry: .recording(recording.url, title: recording.title, folder: folder, prefix: String(format: "%0\(digits)d ", place + 1)),
+                       model: item.model, speakers: item.speakers)
             }, at: 0)
             run.name = list.title
             run.folder = folder
@@ -197,25 +243,29 @@ import AppKit
     }
 
     /// Has Scribe transcribe one recording, and saves its `.txt` file on the Desktop (or inside `folder` for a playlist).
-    private func transcribe(_ input: String, title: String?, in folder: URL?, prefix: String) async {
+    private func transcribe(_ input: String, title: String?, in folder: URL?, prefix: String, item: Queued) async {
         run.taken += 1
         let onThisMac = input.hasPrefix("/")   // a file's path; anything else is a link
-        working = Working(stage: Scribe.stage(onThisMac ? 1 : 0), title: title ?? (onThisMac ? URL(filePath: input).deletingPathExtension().lastPathComponent : ""),
+        working = Working(stage: Scribe.stage(onThisMac ? 1 : 0), modelName: item.model.label(scribeName: scribeName), title: title ?? (onThisMac ? URL(filePath: input).deletingPathExtension().lastPathComponent : ""),
                           number: run.taken, count: run.taken + recordingsWaiting)
         do {
-            let transcript = try await Scribe.transcribe(input, speakers: UserDefaults.standard.bool(forKey: Prefs.speakers)) { [weak self] now in self?.show(now) }
-            guard transcript.words > 0 else { return fail("NO SPEECH FOUND") }
-            let destination = folder ?? Transcribe.desktop
-            let file = Transcript.target(in: destination, name: prefix + Transcript.fileName(transcript.title))
+            if item.model.engine == .scribe {
+                await identifyScribe()
+                try Task.checkCancellation()
+                working?.modelName = item.model.label(scribeName: scribeName)
+            }
+            let transcript = try await item.model.provider.transcribe(input, speakers: item.speakers) { [weak self] now in self?.show(now) }
+            try Task.checkCancellation()
             do {
-                try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
-                try transcript.text.write(to: file, atomically: true, encoding: .utf8)
+                guard let saved = try await transcript.save(in: folder ?? Transcribe.desktop, prefix: prefix) else { return fail("NO SPEECH FOUND") }
+                run.saved.append(saved.file)
+                run.last = (transcript.title, saved.text, saved.words)
+            } catch is CancellationError {
+                return
             } catch {
                 Log.failed(.transcribe, "a transcript was not saved", error: error)
                 return fail("TRANSCRIPT NOT SAVED")
             }
-            run.saved.append(file)
-            run.last = (transcript.title, transcript.text, transcript.words)
         } catch {
             failed(error)
         }
@@ -227,7 +277,7 @@ import AppKit
         shown.stage = Scribe.stage(now.stage)
         shown.fraction = now.fraction
         if let title = now.title, !title.isEmpty { shown.title = title }
-        working = shown
+        if shown != working { working = shown }
     }
 
     /// A recording, or a list, came to nothing: what the notch will say of it. Nothing, when STOP is why.
@@ -287,7 +337,8 @@ import AppKit
         case .leftMouseDragged:
             guard let screen = Hardware.notchedScreen ?? NSScreen.screens.first else { return }
             let mouse = NSEvent.mouseLocation
-            let close = abs(mouse.x - screen.frame.midX) < Transcribe.reach.width && screen.frame.maxY - mouse.y < Transcribe.reach.height
+            let depth = screen.frame.maxY - mouse.y
+            let close = abs(mouse.x - screen.frame.midX) < Transcribe.reach.width && depth >= 0 && depth < Transcribe.reach.height
             guard close else {
                 if near { near = false }
                 return

@@ -129,46 +129,21 @@ enum Bars {
     }
 
     private static func findWindow(in root: AXUIElement, for target: Target, by deadline: Double) -> AXUIElement? {
-        let candidates = root.value(kAXWindowsAttribute) as? [AXUIElement]
-            ?? [kAXFocusedWindowAttribute, kAXMainWindowAttribute].compactMap { root.element($0, limit: timeout) }
-        if let numbering = PrivateCalls.windowNumber {
-            for candidate in candidates {
-                guard CACurrentMediaTime() < deadline else { return nil }
-                AXUIElementSetMessagingTimeout(candidate, timeout)
-                var id = CGWindowID(0)
-                if numbering(candidate, &id) == .success, id == target.number { return candidate }
-            }
-        }
-        return candidates.first { candidate in
-            guard CACurrentMediaTime() < deadline else { return false }
-            AXUIElementSetMessagingTimeout(candidate, timeout)
-            guard let wf = candidate.frame else { return false }
-            return abs(wf.minX - target.frame.minX) <= 8 && abs(wf.minY - target.frame.minY) <= 8
-                && abs(wf.width - target.frame.width) <= 8 && abs(wf.height - target.frame.height) <= 8
-        }
+        let candidates = root.value(kAXWindowsAttribute) as? [AXUIElement] ?? []
+        if let match = target.window(in: candidates, limit: timeout, by: deadline) { return match }
+        guard (candidates.isEmpty || target.fullScreen), CACurrentMediaTime() < deadline else { return nil }
+        let front = root.values([kAXMainWindowAttribute, kAXFocusedWindowAttribute]).compactMap(asElement)
+        return target.window(in: front, limit: timeout, by: deadline)
     }
 
     private static func hasFullScreenWindow(in root: AXUIElement, for target: Target, by deadline: Double) -> Bool {
-        var candidates: [AXUIElement] = [kAXMainWindowAttribute, kAXFocusedWindowAttribute].compactMap { root.element($0, limit: timeout) }
-        if let list = root.value(kAXWindowsAttribute) as? [AXUIElement] { candidates += list }
-        for candidate in candidates {
-            guard CACurrentMediaTime() < deadline else { return false }
-            AXUIElementSetMessagingTimeout(candidate, timeout)
-            let subrole = candidate.string(kAXSubroleAttribute)
-            let full = candidate.bool("AXFullScreen") == true || subrole == "AXFullScreenWindow"
-            guard candidate.string(kAXRoleAttribute) == kAXWindowRole,
-                  full,
-                  TitleBar.isStandardOrFullScreenSubrole(subrole, fullScreen: true),
-                  candidate.bool(kAXModalAttribute) != true else { continue }
-            if let numbering = PrivateCalls.windowNumber {
-                var id = CGWindowID(0)
-                if numbering(candidate, &id) == .success, id == target.number { return true }
-            }
-            if let wf = candidate.frame, abs(wf.minX - target.frame.minX) <= 8, abs(wf.width - target.frame.width) <= 8 {
-                return true
-            }
-        }
-        return false
+        guard let candidate = findWindow(in: root, for: target, by: deadline), CACurrentMediaTime() < deadline else { return false }
+        let values = candidate.values([kAXRoleAttribute, kAXSubroleAttribute, "AXFullScreen", kAXModalAttribute, "AXSheets"])
+        let subrole = values[1] as? String
+        return (values[0] as? String) == kAXWindowRole
+            && ((values[2] as? Bool) == true || subrole == "AXFullScreenWindow")
+            && TitleBar.isStandardOrFullScreenSubrole(subrole, fullScreen: true)
+            && (values[3] as? Bool) != true && (values[4] as? [AXUIElement])?.isEmpty != false
     }
 
     private static func asElement(_ ref: CFTypeRef?) -> AXUIElement? {

@@ -46,6 +46,9 @@ struct Sizes: View {
         }
         .frame(width: panelWidth)
         .foregroundStyle(.white)
+        .task(id: sizing ? video.file : nil) {
+            if sizing { await shrink.estimateSizes(for: video.file) }
+        }
     }
 
     /// What the video is now: "4K · 1:32 · 248 MB".

@@ -35,11 +35,7 @@ func readText(in picture: CGImage, scale: CGFloat) -> String {
     // spotter itself misses a steady few in some fonts, so a line is short when its share is 3% under the
     // picture's usual one.
     let spotted = (spotter.results ?? []).map { (letters: $0.characterBoxes?.count ?? 0, box: $0.boundingBox) }
-    let shares: [Double] = spotted.compactMap { one in
-        func level(_ box: CGRect) -> Bool { one.box.minY < box.midY && box.midY < one.box.maxY }
-        let seen = spotted.filter { level($0.box) }.reduce(0) { $0 + $1.letters }
-        return seen < 4 ? nil : Double(kept.filter { level($0.box) }.reduce(0) { $0 + letters($1.text) }) / Double(seen)
-    }
+    let shares = readingShares(spotted: spotted, recognised: kept)
     let usual = max(shares.sorted().dropFirst(shares.count / 2).first ?? 1, 1)
     // Only then, or when a lone ">" may be an arrow that lost its dash, is the fast reader asked as well: it
     // misreads more but never skips, and it takes as long again. Its line replaces a short one.
