@@ -251,8 +251,9 @@ struct SettingsView: View {
 
     /// How a recording is made: its quality and frames a second.
     @ViewBuilder private var recording: some View {
-        // SMALL is the smallest file, SHARP the cleanest picture.
-        choice("QUALITY", ["SMALL", "BALANCED", "SHARP"], quality) { quality = $0 }
+        choice("QUALITY", RecordingQuality.allCases.map(\.rawValue), quality) { quality = $0 }
+        note(Text(RecordingQuality(saved: quality).resolutionLabel), lamp: false)
+            .help("The size limits rotate for portrait selections. Smaller selections keep their native resolution.")
         choice("FRAMES / SEC", ["30", "60"], "\(fps)") { fps = Int($0) ?? 60 }
     }
 

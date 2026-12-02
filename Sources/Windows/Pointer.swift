@@ -1,13 +1,16 @@
 import AppKit
 
-/// A mouse-through overlay. All drawing is on the main thread and never takes focus from the window being snapped.
+/// Four mouse-through strips outline the window without covering a video underneath.
 enum Pointer {
-    private static var overlay: OutlinePanel?
+    private static var panels: [OutlinePanel] = []
+    private static var movement: Timer?
     private static var generation = 0
 
     static func hide() {
         generation += 1
-        overlay?.clear()
+        movement?.invalidate()
+        movement = nil
+        for panel in panels { panel.orderOut(nil) }
     }
 
     static func show(_ place: Place?, source: CGRect, at pointer: CGPoint) {
@@ -33,35 +36,58 @@ enum Pointer {
 
     private static func draw(_ destination: CGRect, from source: CGRect?, on display: CGRect, color: NSColor) {
         guard let main = NSScreen.screens.first else { return hide() }
-        // Only allocate backing for the visible part of this outline or its brief movement.
-        let end = destination.intersection(display)
-        guard end.width > 4, end.height > 4, !end.isNull else { return hide() }
-        let start = source?.intersection(display)
-        let travel = start.flatMap { $0.width > 4 && $0.height > 4 && !$0.isNull ? $0 : nil }
-        let bounds = travel.map { $0.union(end) } ?? end
-        let panel = overlay ?? OutlinePanel()
-        overlay = panel
-        generation += 1
-        let current = generation
-        let cocoa = CGRect(x: bounds.minX, y: main.frame.maxY - bounds.maxY, width: bounds.width, height: bounds.height)
-        func local(_ rect: CGRect) -> CGRect {
-            CGRect(x: rect.minX - bounds.minX, y: bounds.maxY - rect.maxY, width: rect.width, height: rect.height)
+        func clipped(_ rect: CGRect) -> CGRect? {
+            let part = rect.intersection(display)
+            guard !part.isNull, part.width > 4, part.height > 4 else { return nil }
+            return CGRect(x: part.minX, y: main.frame.maxY - part.maxY, width: part.width, height: part.height)
         }
-        panel.draw(in: cocoa, end: local(end), start: travel.map(local), color: color, settling: source != nil)
-        if source != nil {
-            DispatchQueue.main.asyncAfter(deadline: .now() + SnapAppearance.settleDuration) {
-                if generation == current { hide() }
+        guard let end = clipped(destination) else { return hide() }
+        movement?.invalidate()
+        movement = nil
+        generation += 1
+        if panels.isEmpty { panels = SnapEdge.allCases.map(OutlinePanel.init) }
+        let start = source.flatMap(clipped) ?? end
+        let settling = source != nil
+        for panel in panels {
+            panel.appearance(color: color, settling: settling)
+            panel.outline(start)
+        }
+        guard settling else { return }
+        let current = generation
+        let duration = SnapAppearance.settleDuration
+        if start != end {
+            // The backing for each edge stays narrow at every instant, even when it crosses displays or
+            // travels from one half to the other. A fresh gesture cancels this short animation immediately.
+            let began = CACurrentMediaTime()
+            let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { timer in
+                guard generation == current else { timer.invalidate(); return }
+                let t = min(1, (CACurrentMediaTime() - began) / duration)
+                let remaining = CGFloat((1 - t) * (1 - t) * (1 - t))
+                let frame = CGRect(x: end.minX + (start.minX - end.minX) * remaining,
+                                   y: end.minY + (start.minY - end.minY) * remaining,
+                                   width: end.width + (start.width - end.width) * remaining,
+                                   height: end.height + (start.height - end.height) * remaining)
+                for panel in panels { panel.outline(frame) }
+                if t == 1 { timer.invalidate() }
             }
+            movement = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
+            if generation == current { hide() }
         }
     }
 
     private final class OutlinePanel: NSPanel {
         override var canBecomeKey: Bool { false }
         override var canBecomeMain: Bool { false }
+        private let side: SnapEdge
         private let edge = CAShapeLayer()
         private let keyline = CAShapeLayer()
+        private var lastLocalRect: CGRect?
 
-        init() {
+        init(_ side: SnapEdge) {
+            self.side = side
             super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
             isOpaque = false
             backgroundColor = .clear
@@ -73,45 +99,27 @@ enum Pointer {
             collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
             let view = NSView()
             view.wantsLayer = true
+            view.layer?.masksToBounds = true
             contentView = view
             keyline.strokeColor = NSColor.black.withAlphaComponent(0.55).cgColor
             keyline.lineWidth = SnapAppearance.lineWidth + 1.5
-            keyline.fillColor = nil
             edge.lineWidth = SnapAppearance.lineWidth
-            edge.fillColor = NSColor.white.withAlphaComponent(SnapAppearance.fillOpacity).cgColor
             for shape in [keyline, edge] {
+                shape.fillColor = nil
+                shape.masksToBounds = true
                 shape.lineDashPattern = SnapAppearance.dash.map { NSNumber(value: Double($0)) }
                 view.layer?.addSublayer(shape)
             }
         }
 
-        func draw(in frame: CGRect, end: CGRect, start: CGRect?, color: NSColor, settling: Bool) {
-            func path(_ rect: CGRect) -> CGPath {
-                let inset = rect.insetBy(dx: keyline.lineWidth / 2, dy: keyline.lineWidth / 2)
-                let radius = min(SnapAppearance.radius, inset.width / 2, inset.height / 2)
-                return CGPath(roundedRect: inset, cornerWidth: radius, cornerHeight: radius, transform: nil)
-            }
+        func appearance(color: NSColor, settling: Bool) {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            if self.frame != frame { setFrame(frame, display: false) }
-            let finalPath = path(end)
-            let initialPath = start.flatMap { $0 == end ? nil : path($0) }
             edge.strokeColor = color.cgColor
             for shape in [keyline, edge] {
                 shape.removeAllAnimations()
-                shape.contentsScale = backingScaleFactor
-                shape.frame = CGRect(origin: .zero, size: frame.size)
-                shape.path = finalPath
                 shape.opacity = settling ? 0 : 1
                 if settling {
-                    if let initialPath {
-                        let move = CABasicAnimation(keyPath: "path")
-                        move.fromValue = initialPath
-                        move.toValue = finalPath
-                        move.duration = SnapAppearance.settleDuration
-                        move.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                        shape.add(move, forKey: "settle")
-                    }
                     let fade = CAKeyframeAnimation(keyPath: "opacity")
                     fade.values = [1, 1, 0]
                     fade.keyTimes = [0, 0.55, 1]
@@ -119,14 +127,33 @@ enum Pointer {
                     shape.add(fade, forKey: "release")
                 }
             }
-            if !isVisible { orderFrontRegardless() }
             CATransaction.commit()
         }
 
-        func clear() {
-            orderOut(nil)
-            edge.removeAllAnimations()
-            keyline.removeAllAnimations()
+        func outline(_ rect: CGRect) {
+            let strip = side.frame(in: rect)
+            guard !strip.isEmpty else {
+                if isVisible { orderOut(nil) }
+                return
+            }
+            if frame != strip { setFrame(strip, display: false) }
+            // Each strip clips the same path, so the dashes and rounded corners meet at each seam.
+            let local = rect.offsetBy(dx: -strip.minX, dy: -strip.minY)
+            if local != lastLocalRect || edge.contentsScale != backingScaleFactor {
+                lastLocalRect = local
+                let inset = local.insetBy(dx: keyline.lineWidth / 2, dy: keyline.lineWidth / 2)
+                let radius = min(SnapAppearance.radius, inset.width / 2, inset.height / 2)
+                let path = CGPath(roundedRect: inset, cornerWidth: radius, cornerHeight: radius, transform: nil)
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                for shape in [keyline, edge] {
+                    shape.contentsScale = backingScaleFactor
+                    shape.frame = CGRect(origin: .zero, size: strip.size)
+                    shape.path = path
+                }
+                CATransaction.commit()
+            }
+            if !isVisible { orderFrontRegardless() }
         }
     }
 }

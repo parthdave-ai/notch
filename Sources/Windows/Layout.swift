@@ -155,3 +155,31 @@ enum SwipeMath {
         squeeze <= (current == .close ? pinchCloseKeep : pinchCloseReach) ? .close : nil
     }
 }
+
+/// Enter a native Space only after a pause on Fill followed by additional upward travel.
+/// Use the event's timestamp so a slow title-bar lookup cannot create or erase a pause.
+struct FullScreenSwipe {
+    private var lastMotion = 0.0
+    private var movement = CGPoint.zero
+    private var continuation: CGFloat?
+
+    mutating func destination(_ candidate: Place?, current: Place?, dx: CGFloat, dy: CGFloat, time: Double) -> Place? {
+        guard candidate == .fill, current == .fill || current == .full else {
+            lastMotion = time
+            movement = .zero
+            continuation = nil
+            return candidate
+        }
+        if continuation == nil, time - lastMotion >= 0.1 { continuation = 0 }
+        movement.x += dx
+        movement.y += dy
+        if abs(movement.x) + abs(movement.y) >= 5 {
+            lastMotion = time
+            movement = .zero
+        }
+        guard let distance = continuation else { return .fill }
+        let next = min(max(distance - dy, 0), SwipeMath.reach * 2)
+        continuation = next
+        return next >= SwipeMath.reach * (current == .full ? 0.5 : 0.9) ? .full : .fill
+    }
+}

@@ -141,7 +141,11 @@ enum Tool: String {
         if let session, session.started != nil {
             self.session = nil
             saving = Task {
-                if let url = await session.end() {
+                defer { saving = nil }
+                let finished: URL?
+                do { finished = try await session.end() }
+                catch { say(RecordingEncoderFailure.message(for: error)); return }
+                if let url = finished {
                     let asset = AVURLAsset(url: url), frames = AVAssetImageGenerator(asset: asset)   // the card's picture is the recording's first frame
                     frames.maximumSize = CGSize(width: 712, height: 712)   // pixels; plenty for a 174pt picture on a Retina screen
                     let seconds = (try? await asset.load(.duration).seconds) ?? 0
@@ -152,7 +156,6 @@ enum Tool: String {
                 } else {
                     say("REC FAILED")
                 }
-                saving = nil
             }
         }
         await saving?.value
@@ -163,7 +166,11 @@ enum Tool: String {
         if session?.started == nil { busy = false }   // a running recording does not hold `busy`; SHOT or TEXT might
         if let session {
             self.session = nil
-            Task { await session.end() }
+            // Release the previous stream and encoder before a retry can open another one.
+            saving = Task {
+                defer { saving = nil }
+                _ = try? await session.end()
+            }
         }
         if let line { say(line) }
     }
@@ -173,7 +180,8 @@ enum Tool: String {
         let declined = (error as? SCStreamError)?.code == .userDeclined   // Screen Recording was refused: the person's choice
         // SHOT's and TEXT's failures go in the Mac's log here; REC's where they happen, in Session.
         if !declined, tool != .rec { Log.failed(.capture, "the screen could not be captured", error: error) }
-        let line = declined ? "NEEDS SCREEN RECORDING" : "\(tool.rawValue) FAILED"
+        let failure = tool == .rec ? RecordingEncoderFailure.message(for: error) : "\(tool.rawValue) FAILED"
+        let line = declined ? "NEEDS SCREEN RECORDING" : failure
         if tool == .rec { cancel(line) } else { busy = false; say(line) }
     }
 

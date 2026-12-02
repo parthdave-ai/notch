@@ -19,3 +19,21 @@ struct GestureReplay {
         return true
     }
 }
+
+/// The inertial tail belongs to the gesture that generated it, even if macOS delivers it late.
+/// A fresh physical input releases ownership if the old momentum end was lost.
+struct SnapMomentum {
+    var captured = false
+
+    mutating func consumes(_ glide: Int64, phase: Int64, unphasedMovement: @autoclosure () -> Bool) -> Bool {
+        guard captured else { return false }
+        if phase == EventCodes.scrollMayBegin || phase == EventCodes.scrollBegan ||
+            (phase == 0 && glide == EventCodes.glideNone && unphasedMovement()) {
+            captured = false
+            return false
+        }
+        guard glide != EventCodes.glideNone else { return false }
+        if glide == EventCodes.glideEnd { captured = false }
+        return true
+    }
+}

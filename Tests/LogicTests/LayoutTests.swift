@@ -25,6 +25,28 @@ import Testing
     #expect(!old && settled)
 }
 
+@Test func lateMomentumCannotReachThePlayerAfterASnap() {
+    let begin = Int64(CGMomentumScrollPhase.begin.rawValue)
+    let change = Int64(CGMomentumScrollPhase.continuous.rawValue)
+    var tail = SnapMomentum(captured: true)
+    func consumed(_ glide: Int64, phase: Int64 = 0, movement: Bool = true) -> Bool {
+        tail.consumes(glide, phase: phase, unphasedMovement: movement)
+    }
+    // No matter how long the run loop stalls between these samples, they are from the same snap.
+    #expect(!consumed(EventCodes.glideNone, movement: false))
+    #expect(consumed(begin))
+    #expect(consumed(change))
+    #expect(consumed(EventCodes.glideEnd, movement: false))
+    #expect(!consumed(begin))
+
+    // No momentum end arrived. A new mayBegin, began or unphased physical wheel and its tail pass.
+    for phase in [EventCodes.scrollMayBegin, EventCodes.scrollBegan, 0] {
+        tail.captured = true
+        #expect(!consumed(EventCodes.glideNone, phase: phase, movement: phase == 0))
+        #expect(!consumed(change))
+    }
+}
+
 /// A window as wide as the screen, from `top` down, `height` tall.
 func across(_ top: CGFloat, _ height: CGFloat) -> CGRect { CGRect(x: 0, y: top, width: 1512, height: height) }
 
@@ -204,7 +226,7 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
 }
 
 @Test func quickFullScreenFollowUpUsesOnlyTheOriginalPointAppAndWindow() {
-    let window = Target(app: 10, number: 42, frame: across(300, 600), fullScreen: false, filled: false)
+    let window = Target(app: 10, number: 42, frame: across(300, 600), fullScreen: false)
     let button = CGPoint(x: 52, y: 318)
     let entry = FullScreenEntry(window: window, point: button, since: 10)
     let follow = entry.target(at: button, now: 10.1, frontApp: 10)
@@ -218,7 +240,7 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
 
 @Test func stackedWindowsMustKeepTheirIdentityFromSwipeThroughPlacement() {
     let frame = CGRect(x: 120, y: 64, width: 820, height: 640)
-    var source = Target(app: 12, number: 42, frame: frame, fullScreen: false, filled: false)
+    var source = Target(app: 12, number: 42, frame: frame, fullScreen: false)
     #expect(source.matches(number: 42, frame: nil))
     #expect(!source.matches(number: 43, frame: frame))
     #expect(source.matches(number: nil, frame: frame))
@@ -275,4 +297,38 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
     #expect(SwipeMath.pinchPlace(squeeze: -0.22, current: nil) == nil)
     #expect(SwipeMath.pinchPlace(squeeze: -0.38, current: nil) == .close)
     #expect(SwipeMath.pinchPlace(squeeze: -0.20, current: .close) == .close)
+}
+@Test func ordinaryUpwardSnapCannotEnterANativeSpaceWithoutPausingAndContinuing() {
+    var gesture = FullScreenSwipe()
+    var destination = gesture.destination(.fill, current: nil, dx: 0, dy: -36, time: 2)
+    #expect(destination == .fill)
+    for step in 1...10 {
+        destination = gesture.destination(.fill, current: destination, dx: 0, dy: -8, time: 2 + Double(step) * 0.02)
+        #expect(destination == .fill)
+    }
+    destination = gesture.destination(.fill, current: destination, dx: 0, dy: 0, time: 2.4)
+    #expect(destination == .fill)
+    destination = gesture.destination(.fill, current: destination, dx: 0, dy: -12, time: 2.42)
+    #expect(destination == .fill)
+    destination = gesture.destination(.fill, current: destination, dx: 0, dy: -7, time: 2.44)
+    #expect(destination == .full)
+    destination = gesture.destination(.left, current: destination, dx: -30, dy: 3, time: 2.46)
+    #expect(destination == .left)
+    #expect(gesture.destination(.fill, current: destination, dx: 0, dy: -30, time: 2.7) == .fill)
+}
+
+@Test func desktopSnapOutlinesLeavePlayerInteriorsClear() {
+    let room = CGRect(x: -1729, y: -307, width: 1729, height: 981)
+    for place in Place.allCases {
+        let outline = place.frame(in: room)
+        let interior = outline.insetBy(dx: 8, dy: 8)
+        let strips = SnapEdge.allCases.map { $0.frame(in: outline) }
+        for (index, strip) in strips.enumerated() {
+            #expect(outline.contains(strip))
+            #expect(strip.intersection(interior).isEmpty)
+            #expect(strips.dropFirst(index + 1).allSatisfy { $0.intersection(strip).isEmpty })
+        }
+        let area = strips.reduce(CGFloat.zero) { $0 + $1.width * $1.height }
+        #expect(area < outline.width * outline.height * 0.08)
+    }
 }

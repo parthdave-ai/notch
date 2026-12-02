@@ -320,11 +320,6 @@ enum Windows {
             onLanding?()
             return was
         }
-        // Some apps resize wrongly, or animate, while "enhanced user interface" (set by assistive apps) is on:
-        // off for the move, and back as it was afterwards, whatever happens.
-        let enhanced = job.app.bool("AXEnhancedUserInterface") == true
-        if enhanced { _ = job.app.set("AXEnhancedUserInterface", kCFBooleanFalse) }
-        defer { if enhanced { _ = job.app.set("AXEnhancedUserInterface", kCFBooleanTrue) } }
         func size(_ size: CGSize) {
             var size = size
             if let value = AXValueCreate(.cgSize, &size) { _ = window.set(kAXSizeAttribute, value) }

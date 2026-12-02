@@ -23,6 +23,10 @@ enum Prefs {
     static let fps = "fps"               // frames a second: 30 or 60
     /// The key for one of a recording's options (CAM, MIC, SOUND, CLICKS): its name in lower case, e.g. "cam".
     static func option(_ name: String) -> String { name.lowercased() }
+    /// MIC is opt-in for each recording, including after an upgrade from a version that saved it.
+    static func rememberedRecordingOptions(_ offered: [String], in settings: UserDefaults = .standard) -> Set<String> {
+        Set(offered.filter { $0 != "MIC" && settings.bool(forKey: option($0)) })
+    }
     static let camShape = "camShape"     // the camera tile's shape: 0 rectangle, 1 square, 2 circle
     static let camWidth = "camWidth"     // the camera tile's width, in points; 0 until the tile is first shown
     // Transcribing.

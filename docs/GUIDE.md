@@ -226,10 +226,10 @@ SET opens seven pages. A MacBook preview stays pinned above them as you switch p
 | Hyper Key | off | Caps Lock stops locking capitals. Held with a key, it adds ⌃⌥⇧⌘. It says QUIT HYPERKEY FIRST while the Hyperkey app runs. |
 | Window Snapping | off | Swipes and pinches on title bars move, fill, minimise and close windows, as above. Without a trackpad it says NEEDS A TRACKPAD. |
 | PASTE INTO ACTIVE TEXT BOX | on | A finished dictation goes into the text box you are in. Off: it is only copied. |
-| MUTE THE MAC WHILE DICTATING | on | The Mac's sound is off while you talk, so the microphone hears only you. Not while HEAR THE MAC'S SOUND TOO is on. |
-| REMOVE BACKGROUND NOISE | on | macOS cleans the microphone's sound before your words are read: noise and the Mac's own echo are taken out. While you dictate, the microphone modes in the menu bar offer Voice Isolation as well. |
+| MUTE THE MAC WHILE DICTATING | on | Mutes playback during solo dictation. Playback stays audible while another app uses the mic, while Notch records the screen, or with HEAR THE MAC'S SOUND TOO enabled. |
+| REMOVE BACKGROUND NOISE | on | Enables macOS voice processing during solo dictation. When another app uses the mic, Notch leaves its voice processing alone. |
 | HEAR THE MAC'S SOUND TOO | off | Dictation also writes down what the Mac plays. The sound keeps playing. |
-| QUALITY | BALANCED | For recordings: SMALL makes the smallest file, SHARP the cleanest picture. |
+| QUALITY | BALANCED | SMALL fits the selection within 1280 × 720, BALANCED within 1920 × 1080, and SHARP keeps native pixels. The limits rotate for a portrait selection. |
 | FRAMES / SEC | 60 | For recordings: at most 30 or 60 frames a second. |
 | START AT LOGIN | off | Opens Notch when you log in. Run from outside the Applications folder, it adds nothing and says MOVE TO APPLICATIONS FIRST. |
 | SOUND EFFECTS | on | Ticks, clicks and soft tones. Silent while recording either way. |
@@ -238,8 +238,11 @@ SET opens seven pages. A MacBook preview stays pinned above them as you switch p
 | COPY REPORT | | Copies a few lines about your Mac and how Notch is set up, to paste into an issue (see Privacy). Notch sends nothing. |
 | QUIT Notch | | Quits Notch. A recording under way is finished first. Caps Lock and the Mac's sound come back. |
 
-A recording's options, CAM, MIC, SOUND and CLICKS, are set in the strip beside the region and kept for the next
-recording. SOUND and CLICKS start on. TRANSCRIBE's SPEAKERS switch is in the panel, beside PASTE LINK and CHOOSE FILE,
+A recording's strip remembers CAM, SOUND and CLICKS. SOUND and CLICKS start on. MIC starts off for every recording.
+During a call, leave SOUND on to record what you hear. Click MIC before Start to include your own voice too.
+When macOS reports which mic the call is using, Notch shares that input. If a busy input cannot be shared,
+the strip reports that the mic is unavailable. You can still record the screen and SOUND with MIC off.
+TRANSCRIBE's SPEAKERS switch is in the panel, beside PASTE LINK and CHOOSE FILE,
 and is kept too; it starts on. Settings → System shows the version and the build number, like
 Notch 0.9.0 (123).
 

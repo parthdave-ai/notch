@@ -8,7 +8,7 @@ import AVFoundation
 @MainActor @Observable final class Session {
     static let options = ["CAM", "MIC", "SOUND", "CLICKS"]
     let offered: [String]         // the options the strip shows: MIC only with a microphone, CAM only with a camera
-    var switchedOn: Set<String>   // the options switched on; remembered for the next recording
+    var switchedOn: Set<String>   // MIC is selected separately for each recording
     var started: Date?     // when the recording began, moved later by every pause, so the clock reads the file's length; nil while the options are up
     var paused: Date?      // when the pause key was pressed; nil while it records
     var shape = UserDefaults.standard.integer(forKey: Prefs.camShape)   // the camera tile's shape: 0 rectangle, 1 square, 2 circle; remembered
@@ -31,7 +31,7 @@ import AVFoundation
         // What was saved for a missing one stays as it was, for when it is back.
         let microphone = Hardware.hasMicrophone, camera = Hardware.hasCamera
         offered = Session.options.filter { $0 == "MIC" ? microphone : $0 == "CAM" ? camera : true }
-        switchedOn = Set(offered.filter { UserDefaults.standard.bool(forKey: Prefs.option($0)) && Session.permission($0) == .authorized })
+        switchedOn = Prefs.rememberedRecordingOptions(offered).filter { Session.permission($0) == .authorized }
         stage = Stage(over: region)
         stage.camera = switchedOn.contains("CAM")
         stage.clicks = switchedOn.contains("CLICKS")
@@ -51,6 +51,10 @@ import AVFoundation
         spot.x = max(0, min(spot.x, screen.width - size.width))
         strip.setFrame(CGRect(origin: CGPoint(x: screen.minX + spot.x, y: screen.maxY - spot.y - size.height), size: size), display: true)
         strip.orderFrontRegardless()
+        if offered.contains("MIC"), UserDefaults.standard.bool(forKey: Prefs.option("MIC")) {
+            tools.say("MIC OFF · CLICK MIC TO INCLUDE")
+            UserDefaults.standard.removeObject(forKey: Prefs.option("MIC"))
+        }
     }
 
     /// MIC and CAM need the system's permission; the other options need none.
@@ -71,8 +75,14 @@ import AVFoundation
             Session.media[option].map { AVCaptureDevice.requestAccess(for: $0) { _ in } }
             return tools.cancel(line)
         }
+        if option == "MIC", !switchedOn.contains(option) {
+            let input = RecordingMicrophone.current()
+            guard let device = input.deviceID else { return tools.say("MIC UNAVAILABLE · KEEP MIC OFF") }
+            if input.activeIDs.contains(device) { tools.say("SHARING ACTIVE MIC") }
+            else if input.unknownActivity { tools.say("USING DEFAULT MIC") }
+        }
         switchedOn.formSymmetricDifference([option])
-        UserDefaults.standard.set(switchedOn.contains(option), forKey: Prefs.option(option))
+        if option != "MIC" { UserDefaults.standard.set(switchedOn.contains(option), forKey: Prefs.option(option)) }
         if option == "CAM" { stage.camera = switchedOn.contains("CAM") }
         if option == "CLICKS" { stage.clicks = switchedOn.contains("CLICKS") }
     }
@@ -108,6 +118,10 @@ import AVFoundation
                 return recorder
             } catch {
                 if !Task.isCancelled, tools.owns(self) {
+                    if error is RecordingMicrophone.Unavailable {
+                        tools.cancel("MIC UNAVAILABLE · RETRY WITH MIC OFF")
+                        return recorder
+                    }
                     if (error as? SCStreamError)?.code != .userDeclined {
                         Log.failed(.recording, "a recording could not start", error: error)
                     }
@@ -172,7 +186,7 @@ import AVFoundation
     }
 
     /// Takes everything off the screen and finishes the file. Returns nil if nothing was recorded.
-    func end() async -> URL? {
+    func end() async throws -> URL? {
         starting?.cancel()
         Sound.heldBack = tools.recording != nil
         meter?.cancel()
@@ -183,6 +197,6 @@ import AVFoundation
         strip.contentView = nil   // the strip's view holds on to this session; without this neither would ever be freed
         strip.close()
         stage.close()
-        return await starting?.value?.stop()
+        return try await starting?.value?.stop()
     }
 }

@@ -11,7 +11,7 @@ import Testing
     let selectedLesson: Bool
     lazy var view: PracticeSurface.GestureView = {
         let surface = PracticeSurface(titleBar: CGRect(x: 20, y: 10, width: 80, height: 22),
-                                      filled: false, initiallyArmed: selectedLesson, started: { [unowned self] _ in starts += 1 },
+                                      initiallyArmed: selectedLesson, started: { [unowned self] _ in starts += 1 },
                                       moved: { [unowned self] in preview = $0; contacts = $1 },
                                       finished: { [unowned self] in placements.append($0) }, cancelled: { [unowned self] in cancels += 1 })
         let view = PracticeSurface.GestureView(surface)

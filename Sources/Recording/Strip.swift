@@ -13,7 +13,7 @@ struct Strip: View {
     let tools: Tools
     let session: Session
     private static let pictures = ["CAM": "FILM", "MIC": "DICT", "SOUND": "SOUND", "CLICKS": "CLICKS"]
-    private static let labels = ["CAM": "Camera overlay", "MIC": "Record microphone", "SOUND": "Record Mac audio", "CLICKS": "Show clicks"]
+    private static let labels = ["CAM": "Camera overlay", "MIC": "Include your microphone for this recording", "SOUND": "Record Mac audio", "CLICKS": "Show clicks"]
     static let fold: CGFloat = 2 + 3 * 24                                   // the three shape keys that unfold beside the camera key
     static let option: CGFloat = 28 + 2                                     // one option's key and the gap beside it
     private static let slot: CGFloat = 4 + 18 + 4 * 28 + 3 * 2 + fold + 9   // the edge, the grip, four options with their gaps, the shape keys, the line after them

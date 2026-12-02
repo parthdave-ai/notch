@@ -1,21 +1,8 @@
 import ScreenCaptureKit
 import AVFoundation
 import Accelerate
+import VideoToolbox
 import os
-
-/// What the three quality levels mean: how good the picture is (0 to 1), the kind of AAC
-/// and the bits a second for the Mac's sound, and the bits
-/// a second for the microphone. Chosen by measuring on this Mac:
-///   SMALL     text is clean to read, with faint haze around letters only when zoomed in (38 dB)
-///   BALANCED  no visible difference at normal size (45 dB)
-///   SHARP     text cannot be told from the screen even when zoomed in (51 dB)
-/// SMALL stores sound in the high-efficiency kind of AAC, which at 64 kbit/s measured as close to the
-/// original as the plain kind does at 96. Voices need less: 48 kbit/s is already clean.
-private let qualities = [
-    "SMALL": (picture: 0.55, codec: kAudioFormatMPEG4AAC_HE, sound: 64_000, voice: 48_000),
-    "BALANCED": (picture: 0.7, codec: kAudioFormatMPEG4AAC, sound: 128_000, voice: 64_000),
-    "SHARP": (picture: 0.85, codec: kAudioFormatMPEG4AAC, sound: 192_000, voice: 96_000),
-]
 
 /// Records one region of the screen, plus sound, straight into a small HEVC file.
 /// The Mac's own video chip does the compressing, and the screen only sends a frame when
@@ -45,13 +32,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     func prepare(_ region: Region, in content: SCShareableContent, keeping: [Int], mic: Bool, sound: Bool, lost: @escaping () -> Void) async throws {
         let (filter, config) = try region.source(in: content, keeping: keeping)
         let settings = UserDefaults.standard
-        let quality = qualities[settings.string(forKey: Prefs.quality) ?? ""] ?? qualities["BALANCED"]!
-        // The encoder wants even pixel sizes. The rectangle loses the odd pixel too, or the picture
-        // would be squeezed to fit and go soft (only happens on non-Retina screens).
-        let scale = CGFloat(filter.pointPixelScale)
-        config.width = max(2, config.width & ~1)
-        config.height = max(2, config.height & ~1)
-        config.sourceRect.size = CGSize(width: CGFloat(config.width) / scale, height: CGFloat(config.height) / scale)
+        let preset = RecordingQuality(saved: settings.string(forKey: Prefs.quality))
+        preset.sizeOutput(config)
+        let quality = preset.encoding
         let fps: Int32 = settings.integer(forKey: Prefs.fps) == 30 ? 30 : 60
         config.minimumFrameInterval = CMTime(value: 1, timescale: fps)
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange   // the encoder's own format, so nothing is converted
@@ -61,7 +44,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         config.sampleRate = 48000
         config.channelCount = 2
         config.excludesCurrentProcessAudio = true
-        config.captureMicrophone = mic
+        // Resolve the input at stream creation: a call may have started since the strip was shown.
+        try RecordingMicrophone.configure(config, enabled: mic)
 
         inputs = [.screen: Self.videoInput(width: config.width, height: config.height, quality: quality.picture, fps: fps)]
         func track(_ codec: AudioFormatID, channels: Int, bitrate: Int) -> AVAssetWriterInput {
@@ -96,6 +80,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         // only grows when the picture actually moves.
         AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: width, AVVideoHeightKey: height,
+            AVVideoEncoderSpecificationKey: [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder as String: true],
             AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
                                         AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
                                         AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
@@ -207,7 +192,12 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             })) else { return false }
             sample = moved
         }
-        guard (try? tracks[type]?.appendImmediately(CMReadySampleBuffer(unsafeBuffer: sample))) == true else { return false }
+        guard (try? tracks[type]?.appendImmediately(CMReadySampleBuffer(unsafeBuffer: sample))) == true else {
+            // Backpressure drops one sample. A failed writer will never recover, so release the
+            // capture and return to the controls for a fresh recording.
+            if writer?.status == .failed { notifyStop() }
+            return false
+        }
         if type == .screen { frames.didWrite(at: sample.presentationTimeStamp) }
         return true
     }
@@ -215,6 +205,10 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     /// The system or the user (from the menu bar) ended the capture. Only the system's reason goes in the Mac's log.
     func stream(_: SCStream, didStopWithError error: Error) {
         if (error as? SCStreamError)?.code != .userStopped { Log.failed(.recording, "macOS stopped the recording", error: error) }
+        notifyStop()
+    }
+
+    private func notifyStop() {
         let handler = lost.withLock { handler in
             defer { handler = nil }
             return handler
@@ -224,7 +218,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// Ends the recording. Returns the finished file, or nil if nothing playable was made
     /// (which is also how a prepared recording that was never started is called off).
-    func stop() async -> URL? {
+    func stop() async throws -> URL? {
         let end = CMClockGetTime(CMClockGetHostTimeClock())
         lost.withLock { $0 = nil }
         try? await stream?.stopCapture()
@@ -232,21 +226,27 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let (writer, rolled): (AVAssetWriter?, Bool) = queue.sync {
             defer { self.writer = nil; tracks = [:]; first = nil; began = .positiveInfinity; frames = RecordingFrameOrder(); held = nil; gap = .zero }
             guard let writer = self.writer else { return (nil, false) }
+            if writer.status == .writing, held == nil { _ = opened() }   // a picture cached during a pause belongs only in a resumed recording
             guard writer.status == .writing else { return (writer, false) }
-            if held == nil { _ = opened() }   // a picture cached during a pause belongs only in a resumed recording
             if frames.hasPicture { writer.endSession(atSourceTime: (held ?? end) - gap) }   // keep the last frame on screen until the moment of stopping, or of the pause it stopped in
             tracks.values.forEach { $0.finish() }
             return (writer, frames.hasPicture)
         }
         guard let writer else { return nil }
         guard rolled else {   // no picture ever arrived; cancelling also removes the empty file
+            if let error = writer.error {
+                Log.failed(.recording, "a recording's file could not be written", error: error)
+                throw error
+            }
             if writer.status == .writing { writer.cancelWriting() }
-            if let error = writer.error { Log.failed(.recording, "a recording's file could not be written", error: error) }
-            else { Log.failed(.recording, "a recording got no picture") }
+            Log.failed(.recording, "a recording got no picture")
             return nil
         }
         await writer.finishWriting()
-        if writer.status != .completed, let error = writer.error { Log.failed(.recording, "a recording's file could not be finished", error: error) }
+        if writer.status != .completed, let error = writer.error {
+            Log.failed(.recording, "a recording's file could not be finished", error: error)
+            throw error
+        }
         return writer.status == .completed ? url : nil
     }
 }

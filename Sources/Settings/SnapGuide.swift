@@ -38,7 +38,7 @@ struct SnapGuide: View {
                     PracticeDesktop(placed: placed, candidate: candidate, practicing: practicing)
                     PracticeSurface(titleBar: placed == .close || placed == .minimize ? .zero :
                                         CGRect(x: sample.minX, y: sample.minY, width: sample.width, height: PracticeDesktop.titleHeight),
-                                    filled: placed == .fill, initiallyArmed: initiallyArmed, started: beginPractice,
+                                    initiallyArmed: initiallyArmed, started: beginPractice,
                                     moved: updatePractice, finished: finishPractice, cancelled: cancelPractice)
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .id(inputID).accessibilityHidden(true)

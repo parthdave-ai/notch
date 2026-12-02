@@ -7,7 +7,6 @@ struct Target {
     let number: CGWindowID
     let frame: CGRect
     let fullScreen: Bool
-    let filled: Bool   // a swipe up from a window filling the usable screen enters native full screen
     var followingEntry = false
 
     /// An app may stack windows with identical bounds. A readable, different window number rules it out.
@@ -28,7 +27,7 @@ struct FullScreenEntry {
     func target(at start: CGPoint, now: Double, frontApp: pid_t?) -> Target? {
         guard (0...1.5).contains(now - since), hypot(start.x - point.x, start.y - point.y) <= 3,
               frontApp == window.app else { return nil }
-        return Target(app: window.app, number: window.number, frame: window.frame, fullScreen: true, filled: false, followingEntry: true)
+        return Target(app: window.app, number: window.number, frame: window.frame, fullScreen: true, followingEntry: true)
     }
 
     enum Direction { case undecided, horizontal, pass }
@@ -91,13 +90,12 @@ enum WindowList {
                 guard onBezel || TitleBar.isInTopBand(point, of: main.frame) else { return nil }
                 if let hit, hit.number != main.number, point.y - screen.minY > TitleBar.maxDepth { return nil }
             }
-            return Target(app: main.app, number: main.number, frame: main.frame, fullScreen: true, filled: false)
+            return Target(app: main.app, number: main.number, frame: main.frame, fullScreen: true)
         }
 
         guard let hit, hit.app != ownApp, hit.layer == 0,
               TitleBar.isCandidateWindow(frame: hit.frame, owner: hit.owner),
               TitleBar.isInTopBand(point, of: hit.frame) else { return nil }
-        let filled = hit.frame.minX <= screen.minX + 1 && hit.frame.width >= screen.width - 2 && tall(hit)
-        return Target(app: hit.app, number: hit.number, frame: hit.frame, fullScreen: false, filled: filled)
+        return Target(app: hit.app, number: hit.number, frame: hit.frame, fullScreen: false)
     }
 }

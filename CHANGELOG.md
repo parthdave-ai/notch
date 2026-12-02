@@ -3,6 +3,15 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.24 - 2026-12-02
+
+### Fixed
+- MIC now starts off for each screen recording, including when you enabled it last time. To record a call's incoming audio, leave SOUND on. To include your own voice, turn on MIC for that recording. When macOS identifies a shareable call microphone, Notch uses that same input.
+- Starting dictation during a call or a screen recording keeps playback audible. Dictation also leaves voice processing alone while another app uses the microphone.
+- SMALL records up to 720p and BALANCED up to 1080p, reducing the work the Mac does to capture and encode a Retina display. SHARP keeps the selection's native resolution.
+- Window snapping draws its preview along the edges so the middle of a playing video stays visible. An upward swipe fills the desktop. To enter a separate full-screen Space, pause and continue swiping up before lifting your fingers.
+- After a snap, Notch consumes the rest of that swipe's momentum. A late scroll event from the same gesture could previously reach the media player after the window had moved.
+
 ## 0.10.23 - 2026-12-01
 
 ### Fixed

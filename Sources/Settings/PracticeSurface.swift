@@ -3,7 +3,6 @@ import SwiftUI
 /// A responder confined to the practice desktop. Unclaimed scrolls continue up to the Settings scroll view.
 struct PracticeSurface: NSViewRepresentable {
     let titleBar: CGRect
-    let filled: Bool
     let initiallyArmed: Bool
     let started: (_ usingPointer: Bool) -> Void
     let moved: (Place?, [CGPoint]) -> Void
@@ -29,8 +28,7 @@ struct PracticeSurface: NSViewRepresentable {
         private var travel = CGPoint.zero
         private var squeeze: CGFloat = 0
         private var target: Place?
-        private var lastMove = 0.0
-        private var continuedUp: CGFloat?
+        private var fullScreenSwipe = FullScreenSwipe()
         private var lastMouse: CGPoint?
         private var contacts: [CGPoint] = []
         override var isFlipped: Bool { true }
@@ -116,11 +114,10 @@ struct PracticeSurface: NSViewRepresentable {
             input = mode
             armed = mode == .mouse
             lastMouse = point
-            lastMove = event.timestamp
             travel = .zero
             squeeze = 0
             target = nil
-            continuedUp = nil
+            fullScreenSwipe = FullScreenSwipe()
             surface.started(mode == .mouse)
             report()
             return true
@@ -128,17 +125,8 @@ struct PracticeSurface: NSViewRepresentable {
 
         private func advance(dx: CGFloat, dy: CGFloat, time: Double) {
             travel = SwipeMath.advance(travel, dx: dx, dy: dy)
-            var next = SwipeMath.place(for: travel, current: target)
-            if next == .fill, target == .fill || target == .full {
-                if time - lastMove >= 0.1, continuedUp == nil { continuedUp = 0 }
-                if let continuedUp { self.continuedUp = max(0, continuedUp - dy) }
-                if surface.filled || (continuedUp ?? 0) >= SwipeMath.reach * 0.9 || target == .full { next = .full }
-            } else {
-                continuedUp = nil
-                if next == .fill, surface.filled { next = .full }
-            }
-            if dx != 0 || dy != 0 { lastMove = time }
-            target = next
+            let next = SwipeMath.place(for: travel, current: target)
+            target = fullScreenSwipe.destination(next, current: target, dx: dx, dy: dy, time: time)
             report()
         }
 

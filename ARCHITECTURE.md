@@ -119,6 +119,7 @@ in the settings, and which calls are not in Apple's published SDK.
 **Recording**
 - `Session.swift`: one recording, from the options strip to the finished file.
 - `Recorder.swift`: the screen, the Mac's sound and the microphone, straight into an HEVC file; pause and resume.
+- `RecordingQuality.swift` sizes the stream before hardware encoding. SMALL fits 720p, BALANCED fits 1080p, and SHARP uses native pixels. ScreenCaptureKit samples the same source rectangle for all three.
 - `Strip.swift`: the row of keys beside the region: the options (MIC and CAM only on a Mac with a microphone and a
   camera), start, pause, stop and the clock.
 - `Stage.swift`: a bounded camera tile and optional click-through click marks. The capture filter includes only enabled overlays.
@@ -178,7 +179,7 @@ in the settings, and which calls are not in Apple's published SDK.
 - `Layout.swift`: whether a window is the title strip of a full-screen window, `TitleBar` rules restricting swipes
   strictly to the top title-bar section of real top-level resizable standard windows (never sub-windows, tabs, sidebars
   or content), and `SwipeMath` polar swipe cones and hysteresis.
-- `Pointer.swift` draws the destination outline in a click-through panel. On release, Core Animation moves the outline while the placement queue handles the window.
+- `Pointer.swift` draws the dashed outline in four narrow click-through panels, leaving the window’s contents visible. On release the edges move and fade for 180 ms while the placement queue handles the window.
 - `Bars.swift`: verifies through Accessibility that a point is strictly on the top section of a real standard window.
 - `WindowList.swift`: the windows on screen, front to back, from the window server.
 - `Spaces.swift`: whether a display shows a full-screen Space.
@@ -306,7 +307,7 @@ Public calls used in ways Apple does not document:
 |---|---|---|---|
 | SMC temperature keys for each chip generation (`SMC.tempKeys`, from the Stats app's list) and `F0Ac`, `F1Ac` (fans), each asked once for its type, read through IOKit | `SMC`, `Stats` | TEMP and FAN | TEMP hides; FAN shows SWAP |
 | Gesture event field 110 (8 is a pinch) | `Swipe` | pinch to close | pinches pass through to the app |
-| `"AXFullScreen"`, `"AXEnhancedUserInterface"` | `Windows` | full screen; no animated resizes | full-screen swipes fail |
+| `"AXFullScreen"` | `Windows` | read or change the target window’s native full-screen state | try the window’s green button |
 | The "inverted" flag of a scroll caught by the tap (`NSEvent.isDirectionInvertedFromDevice`) | `Swipe` | natural scrolling | if scrolls stopped carrying it, swipes would point the wrong way with natural scrolling on |
 | `expectsMediaDataInRealTime`, a property macOS 27 retired that a recording's newer calls still need | `Recorder` | a recording's file takes its data live | built for macOS 26 it compiles without a warning; an SDK without it would stop the build |
 

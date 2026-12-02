@@ -16,7 +16,7 @@ enum Swipe {
     private static let replay = DispatchQueue(label: "notch.scroll.replay", qos: .userInteractive)
     // Only the tap's thread touches the swipe state below.
     private static var active = false
-    private static var coasting = false
+    private static var momentum = SnapMomentum()
     private static var last = 0.0
     private static var travel = CGPoint.zero
     private static var sign: CGFloat = 1
@@ -26,11 +26,7 @@ enum Swipe {
     private static var pinching = false
     private static var pinched = 0.0
     private static var squeeze: CGFloat = 0
-    private static var slow = 0.0
-    private static var crept = CGPoint.zero
-    private static var filled = false
-    private static var paused = false
-    private static var further: CGFloat = 0
+    private static var fullScreenSwipe = FullScreenSwipe()
     private static var session = 0
     private static var window: Target?
     private static var holding: Gesture?
@@ -42,7 +38,6 @@ enum Swipe {
     private static var posted = 0.0
     private static var replayMarkers = GestureReplay()
     private static let gestureKind = CGEventField(rawValue: 110)!
-    private static let reach = SwipeMath.reach
 
     private enum Gesture { case scroll, pinch }
 
@@ -127,6 +122,10 @@ enum Swipe {
         let phase = event.getIntegerValueField(.scrollWheelEventScrollPhase)
         let glide = event.getIntegerValueField(.scrollWheelEventMomentumPhase)
         let touch = phase == EventCodes.scrollBegan || phase == EventCodes.scrollMayBegin
+        // A smooth wheel may have physical deltas but no trackpad phases.
+        if momentum.consumes(glide, phase: phase,
+                             unphasedMovement: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1) != 0 ||
+                                               event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2) != 0) { return nil }
         if holding == .scroll {
             if !touch {
                 held.append(event.copy() ?? event)
@@ -146,7 +145,6 @@ enum Swipe {
         }
         if phase == EventCodes.scrollBegan {
             if active { active = false; hide() }
-            coasting = false
             if pinching, CACurrentMediaTime() > pinched + 1 { pinching = false; hide() }
             guard !pinching, holding == nil else { return event }
             return begin(.scroll, event)
@@ -157,15 +155,8 @@ enum Swipe {
             return nil
         }
         if active, phase == EventCodes.scrollEnded || phase == EventCodes.scrollCancelled {
-            active = false; coasting = true; last = CACurrentMediaTime()
+            active = false; momentum.captured = true
             finish(phase == EventCodes.scrollEnded ? pick : nil, at: event.location)
-            return nil
-        }
-        if coasting, glide != EventCodes.glideNone {
-            let now = CACurrentMediaTime()
-            guard now <= last + 0.25 else { coasting = false; return event }
-            last = now
-            if glide == EventCodes.glideEnd { coasting = false }
             return nil
         }
         return event
@@ -238,7 +229,7 @@ enum Swipe {
         Bars.forgetEntry()
         followUp = nil
         holding = nil; held = []
-        active = false; coasting = false; pinching = false; giving = nil
+        active = false; momentum.captured = false; pinching = false; giving = nil
         window = nil
         asked += 1
         session += 1
@@ -252,11 +243,11 @@ enum Swipe {
     }
 
     private static func start(_ target: Target, at event: CGEvent, pinch: Bool = false) {
-        window = target; travel = .zero; pick = nil; shown = false; anchor = event.location; filled = target.filled
-        paused = false; further = 0; slow = CACurrentMediaTime(); crept = .zero; last = slow
+        window = target; travel = .zero; pick = nil; shown = false; anchor = event.location
+        fullScreenSwipe = FullScreenSwipe(); last = CACurrentMediaTime()
         session += 1
         if event.type == .scrollWheel { sign = NSEvent(cgEvent: event)?.isDirectionInvertedFromDevice == false ? -1 : 1 }
-        if pinch { pinching = true; squeeze = 0; pinched = slow } else { active = true; coasting = false }
+        if pinch { pinching = true; squeeze = 0; pinched = last } else { active = true }
         watchStale(session)
     }
 
@@ -302,19 +293,7 @@ enum Swipe {
         var now = SwipeMath.place(for: travel, current: pick)
         if window?.followingEntry == true, now != .left, now != .right { now = nil }
 
-        let up = -dy
-        let across2 = CGFloat(event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2))
-        let time = CACurrentMediaTime()
-        if now == .fill, pick == .fill || pick == .full {
-            if !paused, time >= slow + 0.1 { paused = true; further = 0 }
-            crept.x += across2; crept.y += up
-            if abs(crept.x) + abs(crept.y) >= 5 { slow = time; crept = .zero }
-            if paused { further = min(max(further + up, 0), reach * 2) }
-            if paused, further >= reach * 0.9 || (pick == .full && further >= reach * 0.5) { now = .full }
-        } else {
-            paused = false; further = 0; slow = time; crept = .zero
-        }
-        if now == .fill, filled { now = .full }
+        now = fullScreenSwipe.destination(now, current: pick, dx: dx, dy: dy, time: Double(event.timestamp) / 1_000_000_000)
 
         if now != pick {
             pick = now
