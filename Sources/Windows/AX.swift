@@ -58,12 +58,6 @@ extension AXUIElement {
         return CGRect(origin: origin, size: size)
     }
 
-    /// Whether this is a text box: a text field, a text area or a combo box, or anything whose selected text can be
-    /// changed. Standard text roles need only one question.
-    var isTextBox: Bool {
-        let role = string(kAXRoleAttribute) ?? ""
-        return [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) || settable(kAXSelectedTextAttribute)
-    }
 }
 
 extension Target {

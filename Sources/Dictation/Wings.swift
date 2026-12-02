@@ -134,12 +134,20 @@ struct Wings: View {
 /// with the word count, and COPIED once the text really is on the clipboard, or PASTED if it also
 /// went into a text box.
 struct Copied: View {
-    let words: Int, done: Bool, pasted: Bool, notch: CGSize
+    let words: Int, done: Bool, pasted: Bool?, notch: CGSize
     static let wing: CGFloat = 90
+
+    private var deliveryLabel: String {
+        switch pasted {
+        case true: return "PASTED"
+        case false: return "COPIED"
+        case nil: return "PASTE SENT"
+        }
+    }
 
     var body: some View {
         HStack(spacing: 0) {
-            Text(pasted ? "PASTED" : "COPIED").tracking(2).padding(.leading, 2).opacity(done ? 1 : 0).frame(width: Copied.wing)
+            Text(deliveryLabel).tracking(2).padding(.leading, 2).opacity(done ? 1 : 0).frame(width: Copied.wing)
             Color.clear.frame(width: notch.width)   // the notch itself: nothing can be drawn here
             Text("\(words) WORD\(words == 1 ? "" : "S")").tracking(1).padding(.leading, 1).frame(width: Copied.wing)
         }

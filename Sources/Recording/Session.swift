@@ -18,9 +18,8 @@ import AVFoundation
     private let stage: Stage       // click marks and camera tile
     private let strip = NSPanel(floating: .zero, level: .strip)
     private unowned let tools: Tools
-    private var ready: Task<Recorder?, Never>?   // the recorder watching the screen with the current options
-    private var preparation = 0
-    private var recorder: Recorder?              // that recorder, once it is writing the file
+    private var starting: Task<Recorder?, Never>?   // end() waits for an in-flight start before shutting down the stream
+    private var recorder: Recorder?                 // available to pause/resume once the file is open
     private var meter: Task<Void, Never>?
     private var clicks: Any?                     // the watch on mouse clicks, while recording
     private var dragOffset: CGPoint?             // pointer offset inside `strip` while dragging it
@@ -35,6 +34,7 @@ import AVFoundation
         switchedOn = Set(offered.filter { UserDefaults.standard.bool(forKey: Prefs.option($0)) && Session.permission($0) == .authorized })
         stage = Stage(over: region)
         stage.camera = switchedOn.contains("CAM")
+        stage.clicks = switchedOn.contains("CLICKS")
         strip.contentView = FirstClickHost(rootView: Strip(tools: tools, session: self))
 
         // The strip goes 4pt under the region's corner brackets; above them when there is no room
@@ -51,7 +51,6 @@ import AVFoundation
         spot.x = max(0, min(spot.x, screen.width - size.width))
         strip.setFrame(CGRect(origin: CGPoint(x: screen.minX + spot.x, y: screen.maxY - spot.y - size.height), size: size), display: true)
         strip.orderFrontRegardless()
-        prepare()
     }
 
     /// MIC and CAM need the system's permission; the other options need none.
@@ -75,39 +74,7 @@ import AVFoundation
         switchedOn.formSymmetricDifference([option])
         UserDefaults.standard.set(switchedOn.contains(option), forKey: Prefs.option(option))
         if option == "CAM" { stage.camera = switchedOn.contains("CAM") }
-        if option == "MIC" || option == "SOUND" { prepare() }   // which sounds are heard is fixed when the watching starts
-    }
-
-    /// Starts watching the screen with the current options, without saving anything yet, so START has
-    /// nothing left to wait for. It takes about 0.1 s; a recorder made for earlier options is let go first.
-    private func prepare() {
-        let before = ready, mic = switchedOn.contains("MIC"), sound = switchedOn.contains("SOUND")
-        preparation += 1
-        let revision = preparation
-        ready = Task {
-            _ = await before?.value?.stop()
-            guard revision == preparation, tools.owns(self) else { return nil }
-            do {
-                let content = try await SCShareableContent.current
-                guard revision == preparation, tools.owns(self) else { return nil }
-                let recorder = Recorder()
-                // The stage is the one Notch window kept in the picture. The screens are listed here, now that it is up.
-                try await recorder.prepare(region, in: content, keeping: [stage.windowNumber], mic: mic, sound: sound) { [weak session = self] in
-                    // The system ended the capture: finish the file anyway, or take the options down.
-                    guard let session, revision == session.preparation, session.tools.owns(session) else { return }
-                    if session.started == nil { session.tools.cancel() } else {
-                        Task { if session.tools.owns(session) { await session.tools.stop() } }
-                    }
-                }
-                return recorder
-            } catch {
-                guard revision == preparation, tools.owns(self) else { return nil }
-                // In the Mac's log too, unless Screen Recording was refused: that is the person's choice.
-                if (error as? SCStreamError)?.code != .userDeclined { Log.failed(.recording, "a recording could not watch the screen", error: error) }
-                tools.fail(.rec, error)
-                return nil
-            }
-        }
+        if option == "CLICKS" { stage.clicks = switchedOn.contains("CLICKS") }
     }
 
     /// START: the file begins at `url`, the dim lifts and the frame turns red.
@@ -121,14 +88,33 @@ import AVFoundation
                 MainActor.assumeIsolated { stage.mark(at: NSEvent.mouseLocation) }   // these always arrive on the main thread
             }
         }
-        meter = Task {
-            guard let recorder = await ready?.value, !Task.isCancelled else { return }   // it failed, and has said so; or STOP came first
-            do { try recorder.start(to: url) } catch {
-                Log.failed(.recording, "a recording's file could not be started", error: error)
-                return tools.fail(.rec, error)
+        let mic = switchedOn.contains("MIC"), sound = switchedOn.contains("SOUND")
+        let overlays = stage.captureWindowNumbers
+        starting = Task {
+            let recorder = Recorder()
+            do {
+                let content = try await SCShareableContent.current
+                guard !Task.isCancelled else { return nil }
+                try await recorder.prepare(region, in: content, keeping: overlays, mic: mic, sound: sound) { [weak session = self] in
+                    guard let session, session.tools.owns(session) else { return }
+                    Task { if session.tools.owns(session) { await session.tools.stop() } }
+                }
+                // Scene changes and fast stops can arrive while the stream is opening. end() owns teardown.
+                guard !Task.isCancelled else { return recorder }
+                try await recorder.start(to: url)
+                guard !Task.isCancelled else { return recorder }
+                self.recorder = recorder
+                if paused != nil { recorder.pause() } else { startMeter(recorder) }
+                return recorder
+            } catch {
+                if !Task.isCancelled, tools.owns(self) {
+                    if (error as? SCStreamError)?.code != .userDeclined {
+                        Log.failed(.recording, "a recording could not start", error: error)
+                    }
+                    tools.fail(.rec, error)
+                }
+                return recorder
             }
-            self.recorder = recorder
-            startMeter(recorder)
         }
     }
 
@@ -167,16 +153,18 @@ import AVFoundation
 
     /// The pause key: stops taking pictures and sound, or carries on. The file skips the pause, and so does the clock.
     func pause() {
-        guard let recorder, let started else { return }
+        guard let started else { return }
         if let paused {
             self.started = started + Date().timeIntervalSince(paused)
             self.paused = nil
-            recorder.resume()
-            _ = recorder.loudest()   // exclude samples metered while paused
-            startMeter(recorder)
+            if let recorder {
+                recorder.resume()
+                _ = recorder.loudest()   // exclude samples metered while paused
+                startMeter(recorder)
+            }
         } else {
             paused = Date()
-            recorder.pause()
+            recorder?.pause()
             meter?.cancel()
             loudness = 0
         }
@@ -185,7 +173,7 @@ import AVFoundation
 
     /// Takes everything off the screen and finishes the file. Returns nil if nothing was recorded.
     func end() async -> URL? {
-        preparation += 1
+        starting?.cancel()
         Sound.heldBack = tools.recording != nil
         meter?.cancel()
         clicks.map(NSEvent.removeMonitor)
@@ -194,9 +182,7 @@ import AVFoundation
         strip.orderOut(nil)
         strip.contentView = nil   // the strip's view holds on to this session; without this neither would ever be freed
         strip.close()
-        stage.camera = false
-        stage.orderOut(nil)
         stage.close()
-        return await ready?.value?.stop()
+        return await starting?.value?.stop()
     }
 }

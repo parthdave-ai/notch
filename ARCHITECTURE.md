@@ -121,7 +121,8 @@ in the settings, and which calls are not in Apple's published SDK.
 - `Recorder.swift`: the screen, the Mac's sound and the microphone, straight into an HEVC file; pause and resume.
 - `Strip.swift`: the row of keys beside the region: the options (MIC and CAM only on a Mac with a microphone and a
   camera), start, pause, stop and the clock.
-- `Stage.swift`: the one Notch window in a recording: the click marks and the camera tile.
+- `Stage.swift`: a bounded camera tile and optional click-through click marks. The capture filter includes only enabled overlays.
+- `RecordingBorder.swift`: four narrow edges around the chosen region keep the desktop underneath free of recording controls.
 
 **Dictation**
 - `Dictation.swift`: DICTATE: the microphone, the words as they come, stopping, delivering the text.

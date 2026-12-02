@@ -62,15 +62,14 @@ struct Sizes: View {
         let picture = Preset.label(width: plan.width, height: plan.height)
         return switch preset {
         case .best: picture + " · LOOKS THE SAME"
-        case .balanced: picture + " · SHARP ON A PHONE"
-        case .whatsapp: picture + (plan.fits ? " · SENDS AS VIDEO" : " · OVER WHATSAPP'S LIMIT")
+        case .balanced: "UP TO " + picture
+        case .whatsapp: "UP TO " + picture + (plan.fits ? " · CHAT VIDEO" : " · OVER SIZE LIMIT")
         }
     }
 }
 
 /// One size in the list: its name, what it keeps in grey, then what the copy would weigh and how much smaller that
-/// is. Until that is known it shows three dots, and can be pressed all the same. A size that would save next to
-/// nothing says so and cannot be pressed. Every row but the first draws the line above it.
+/// is. Sampled estimates are advisory. The actual export determines whether a smaller copy is saved.
 private struct Choice: View {
     let name: String, detail: String
     let weight: Int?   // the copy's weight, in bytes; nil while it is being worked out
@@ -80,27 +79,25 @@ private struct Choice: View {
     @State private var hot = false
 
     var body: some View {
-        let gain = weight == nil || saved >= 5
-        let lit = hot && gain
         HStack(spacing: 12) {
-            Text(name).frame(width: 70, alignment: .leading).foregroundStyle(lit ? .black : gain ? .white : gray)
-            Text(detail).foregroundStyle(lit ? .black : gray)
+            Text(name).frame(width: 70, alignment: .leading)
+            Text(detail).foregroundStyle(hot ? .black : gray)
             Spacer(minLength: 0)
-            if let weight, gain {
+            if let weight, saved > 0 {
                 Text("≈" + Format.fileSize(weight))
-                Text("−\(saved)%").foregroundStyle(lit ? .black : gray).frame(width: 40, alignment: .trailing)
+                Text("−\(saved)%").foregroundStyle(hot ? .black : gray).frame(width: 40, alignment: .trailing)
             } else {
-                Text(weight == nil ? "· · ·" : "NO GAIN").foregroundStyle(lit ? .black : gray)
+                Text(weight == nil ? "· · ·" : "LOW EST. GAIN").foregroundStyle(hot ? .black : gray)
             }
         }
         .font(mono(11)).tracking(1).lineLimit(1)
         .padding(.horizontal, 18)
         .frame(maxHeight: .infinity)
-        .foregroundStyle(lit ? .black : .white)
-        .background(lit ? .white : .clear)
+        .foregroundStyle(hot ? .black : .white)
+        .background(hot ? .white : .clear)
         .overlay(alignment: .top) { if !first { Rectangle().fill(unlit).frame(height: 0.5) } }
         .contentShape(Rectangle())
-        .key($hot) { if gain { action() } }
+        .key($hot, action: action)
     }
 }
 

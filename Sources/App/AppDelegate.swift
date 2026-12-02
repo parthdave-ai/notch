@@ -118,6 +118,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let app, app.activationPolicy == .regular, app.processIdentifier != getpid() { previousApp = app }
     }
 
+    /// A click on the notch can briefly make this accessory the frontmost application.
+    @MainActor var dictationRecipient: NSRunningApplication? {
+        guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
+        if front.processIdentifier != getpid() { return front }
+        guard settingsWindow?.isVisible != true, !transcribe.choosingWeights, !Card.pickingDestination else { return nil }
+        return previousApp
+    }
+
     /// Hands keyboard focus back to the user's frontmost regular app whenever Notch is active without Settings open.
     @MainActor func restoreFocus() {
         guard NSApp.isActive, settingsWindow?.isVisible != true, !transcribe.choosingWeights, !Card.pickingDestination else { return }

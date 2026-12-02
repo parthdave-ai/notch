@@ -100,7 +100,7 @@ import AppKit
                 if let copy {
                     show(Made(file: copy.file, bytes: copy.bytes, saved: Preset.saved(copy.bytes, of: video.bytes)))
                 } else {
-                    say("ALREADY AS SMALL AS IT GETS")
+                    say("NO SMALLER COPY MADE")
                 }
             } catch {
                 if self.generation == mine {

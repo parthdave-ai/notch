@@ -34,11 +34,10 @@ Back to the [front page](../README.md).
   processing with the shortcut or the CANCEL key. The result goes to the clipboard if focus has moved.
   Local models use private temporary audio files that Notch removes when decoding finishes or is cancelled.
 - **COMPRESS.** Makes a smaller copy of any video, for sending. Drag one video (mov, mp4 or m4v) onto the notch and
-  it asks: TRANSCRIBE or COMPRESS. COMPRESS shows three sizes, each with what the copy will weigh and how much smaller
-  that is, worked out from a few seconds of your video, so within a fifth or so. BEST keeps the picture as it is and
-  looks the same. BALANCED fits it into 1080p. WHATSAPP makes a 720p copy that stays under WhatsApp's 64 MB limit for
-  a video, in the kind of file every phone plays; a video longer than about 13 minutes cannot stay under it, and the
-  row says so. The notch shows how far it is; point at it for STOP COMPRESSING. When the copy is made, the notch
+  it offers TRANSCRIBE or COMPRESS. The three export presets show estimated savings. You can try a preset even when its estimate is low.
+  BEST keeps the original dimensions. BALANCED tries up to 1080p, then up to 720p at 30 fps if the first copy is larger than or equal to the input.
+  WHATSAPP uses H.264 and can try a lower bitrate for sharing. The notch publishes a copy only when its actual file size is smaller.
+  The progress strip offers STOP COMPRESSING. When the copy is made, the notch
   shows its size, how much smaller it is, and SHOW IN FINDER. The copy goes next to your video, named like
   `Trip small.mp4`. Your video is never changed. This needs no Scribe: it is done by your Mac's own video chip.
 - **MIRROR.** Your camera, flipped like a mirror, inside the panel. The camera is on only while the mirror shows.
@@ -320,9 +319,11 @@ was on. Open Notch again, and Caps Lock works again. Restarting the Mac does it 
 **The Mac stayed silent after a dictation.** Notch was stopped while you dictated with MUTE THE MAC WHILE DICTATING
 on. Open Notch again and the sound comes back, or unmute it yourself.
 
-**My dictation did not go into the text box.** Notch presses ⌘V in the app in front, and only when a text box has
-the keyboard there. It needs Accessibility (see Permissions). Floating windows that never take the keyboard, such as
-some overlay apps, get nothing. The text is on the clipboard either way: press ⌘V yourself.
+**My dictation did not go into the text box.** Turn on **Paste into active text box** in Speech settings and allow
+Notch in **System Settings → Privacy & Security → Accessibility**. Notch sends the paste to the editor that was
+focused when you stopped dictating. If you switch apps, windows, or identifiable text fields while the final words
+are processing, Notch leaves those words on the clipboard. Editors that expose only a window can still receive
+the paste while that window remains active.
 
 **Why do I see two copies of Notch in Activity Monitor?** The first time Notch opens, and again after each macOS
 update, a short-lived second copy reads one made-up picture, so that macOS prepares its text-reading model before your

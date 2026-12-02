@@ -30,6 +30,23 @@ private func fitted(_ size: CGSize) -> [Int] {
     #expect(fitted(CGSize(width: 1001, height: 501)) == [1000, 500])
 }
 
+@Test func compactRetryPreservesOrientationAndKeepsSmallScreensAtTheirOriginalSize() throws {
+    let portrait = Preset.balanced.plan(size: CGSize(width: 2160, height: 3840), seconds: 2, sound: false)
+    let retry = try #require(Preset.balanced.smallerPlan(after: portrait, sourceBytes: 50_000, seconds: 2, audioBits: 0))
+    #expect(retry.width == 720 && retry.height == 1280 && retry.rate == 30)
+    let small = Preset.balanced.plan(size: CGSize(width: 640, height: 480), seconds: 2, sound: false)
+    let smallRetry = try #require(Preset.balanced.smallerPlan(after: small, sourceBytes: 50_000, seconds: 2, audioBits: 0))
+    #expect(smallRetry.width == 640 && smallRetry.height == 480)
+    #expect(Preset.best.smallerPlan(after: small, sourceBytes: 50_000, seconds: 2, audioBits: 0) == nil)
+}
+
+@Test func chatRetryBudgetsForAudioAndKeepsH264() throws {
+    let first = Preset.whatsapp.plan(size: k4, seconds: 10, sound: true)
+    let retry = try #require(Preset.whatsapp.smallerPlan(after: first, sourceBytes: 500_000, seconds: 10, audioBits: 48_000))
+    #expect(retry.bits == 240_000 && retry.h264 && retry.width == 852 && retry.height == 480)
+    #expect(Preset.whatsapp.smallerPlan(after: first, sourceBytes: 5_000, seconds: 10, audioBits: 48_000) == nil)
+}
+
 @Test func aTallVideoIsFittedAsItStands() {
     #expect(fitted(CGSize(width: 2160, height: 3840)) == [1080, 1920])
 }

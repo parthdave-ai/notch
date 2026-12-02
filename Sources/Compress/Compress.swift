@@ -24,13 +24,30 @@ enum Compress {
         let size: CGSize
         let turn: CGAffineTransform   // how a player turns the stored picture: a phone held upright
         let rate: Double              // pictures a second
+        let audioChannels: Int
+        let audioBits: Int
         let colour: [String: Any]?    // an HDR picture's colours, as the file names them; nil for an ordinary one
 
         init(_ source: URL) async throws {
             asset = AVURLAsset(url: source)
             let (length, tracks) = try await asset.load(.duration, .tracks)
             guard let video = tracks.first(where: { $0.mediaType == .video }), length.seconds.isFinite, length.seconds > 0 else { throw CocoaError(.fileReadCorruptFile) }
-            (self.video, self.length, voices) = (video, length, tracks.filter { $0.mediaType == .audio })
+            (self.video, self.length) = (video, length)
+            // A microphone recording can be mostly audio. Expanding its mono track into 96 kb/s stereo
+            // made the compressed movie larger even when the screen image was nearly static.
+            var audible: [AVAssetTrack] = [], mono = true, totalBits = 0.0, ratesKnown = true
+            for track in tracks where track.mediaType == .audio {
+                let (range, descriptions, bits) = try await track.load(.timeRange, .formatDescriptions, .estimatedDataRate)
+                guard range.duration > .zero else { continue }
+                audible.append(track)
+                if descriptions.isEmpty || !descriptions.allSatisfy({
+                    CMAudioFormatDescriptionGetStreamBasicDescription($0)?.pointee.mChannelsPerFrame == 1
+                }) { mono = false }
+                if bits.isFinite && bits > 0 { totalBits += Double(bits) } else { ratesKnown = false }
+            }
+            voices = audible
+            audioChannels = mono ? 1 : 2
+            audioBits = Preset.audioBits(channels: audioChannels, sourceBits: ratesKnown ? totalBits : nil)
             let (size, turn, rate, kinds, traits) = try await video.load(.naturalSize, .preferredTransform, .nominalFrameRate, .formatDescriptions, .mediaCharacteristics)
             guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { throw CocoaError(.fileReadCorruptFile) }
             (self.size, self.turn, self.rate) = (size, turn, Double(rate))
@@ -53,17 +70,29 @@ enum Compress {
         try Task.checkCancellation()
         let film = try await Film(source)
         let plan = preset.plan(size: film.size, seconds: film.length.seconds, sound: !film.voices.isEmpty)
+        guard let original = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize, original > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        let retry = preset.smallerPlan(after: plan, sourceBytes: original, seconds: film.length.seconds,
+                                       audioBits: film.voices.isEmpty ? 0 : film.audioBits)
         let fm = FileManager.default
         let folder = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: location, create: true)
         defer { try? fm.removeItem(at: folder) }
-        let staged = folder.appending(path: "movie.mp4")
-        try await write(film, plan, to: staged, piece: nil, progress: progress)
-        try Task.checkCancellation()
-        guard let size = try staged.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0,
-              let original = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize else { throw CocoaError(.fileReadCorruptFile) }
-        guard size < original else { return nil }
-        let file = try RecordingCopy.publish(staged, as: Preset.target(for: location))
-        return (file, size)
+        let plans = [plan] + (retry.map { [$0] } ?? [])
+        for (index, pass) in plans.enumerated() {
+            // URL resource values cache the size. Each completed pass needs its own file to measure.
+            let staged = folder.appending(path: "pass-\(index).mp4")
+            let lower = index == 0 ? 0.0 : 0.75
+            let upper = index == 0 && retry != nil ? 0.75 : 1.0
+            try await write(film, pass, to: staged, piece: nil) { value in progress(lower + value * (upper - lower)) }
+            try Task.checkCancellation()
+            guard let size = try staged.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > 0 else { throw CocoaError(.fileReadCorruptFile) }
+            if size < original {
+                let file = try RecordingCopy.publish(staged, as: Preset.target(for: location))
+                await progress(1)
+                return (file, size)
+            }
+            try fm.removeItem(at: staged)
+        }
+        return nil
     }
 
     /// What the copy of `source` will weigh, in bytes, without making it. A preset with a fixed number of bits is
@@ -73,7 +102,7 @@ enum Compress {
         try Task.checkCancellation()
         let seconds = film.length.seconds, sound = !film.voices.isEmpty
         let plan = preset.plan(size: film.size, seconds: seconds, sound: sound)
-        if let bits = plan.bits { return Preset.weight(bits: bits, seconds: seconds, sound: sound) }
+        if let bits = plan.bits { return Preset.weight(bits: bits, seconds: seconds, sound: sound, audioBits: film.audioBits) }
 
         // Three pieces of a second, each in the middle of its third: enough to tell within a fifth or so, and quick
         // even at 4K. A video too short for that is tried whole.
@@ -97,7 +126,7 @@ enum Compress {
         guard !keys.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         let sourceRate = film.rate.isFinite && film.rate > 0 ? film.rate : 30
         let kept = min(sourceRate, plan.rate ?? sourceRate)
-        return Preset.estimate(key: keys.reduce(0, +) / keys.count, others: others, frames: frames, total: Int(seconds * max(kept, 1)), seconds: seconds, sound: sound)
+        return Preset.estimate(key: keys.reduce(0, +) / keys.count, others: others, frames: frames, total: Int(seconds * max(kept, 1)), seconds: seconds, sound: sound, audioBits: film.audioBits)
     }
 
     /// How many bytes each picture in `file` takes, in the order they were written: the first is the full picture a
@@ -126,7 +155,7 @@ enum Compress {
         if film.colour != nil, !deep { decoded[AVVideoColorPropertiesKey] = plain }
         let frames = AVAssetReaderTrackOutput(track: film.video, outputSettings: decoded)
         let mix = film.voices.isEmpty || piece != nil ? nil : AVAssetReaderAudioMixOutput(audioTracks: film.voices, audioSettings: [
-            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2,
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: film.audioChannels,
         ])
 
         // Writing. Constant quality, like the recorder, keeps text readable and lets a still screen cost almost
@@ -148,7 +177,7 @@ enum Compress {
             // Plain AAC, the kind every player and chat app plays. The thriftier HE-AAC was used here before: QuickTime
             // played it, but browsers, chat apps and other players showed the picture in silence.
             AVAssetWriterInput(mediaType: .audio, outputSettings: [
-                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: Preset.sound,
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 48000, AVNumberOfChannelsKey: film.audioChannels, AVEncoderBitRateKey: film.audioBits,
             ])
         }
         // Asking for a provider or a receiver is also what adds the track to the reader or the writer.
@@ -166,42 +195,55 @@ enum Compress {
         do {
             // Picture and sound are copied side by side at utility priority so heavy encoding never starves
             // interactive UI or event taps; each waits whenever the file is not ready for more.
-            try await withThrowingTaskGroup(of: Void.self) { both in
-                both.addTask(priority: .utility) {
-                    var told = Date.distantPast, kept = -Double.infinity
-                    while let frame = try await pictures.next() {
-                        try Task.checkCancellation()
-                        let at = frame.presentationTimeStamp.seconds
-                        if at.isFinite, told.timeIntervalSinceNow < -0.1 {
-                            told = Date()
-                            let frac = min(max((at - start.seconds) / max(length, 0.001), 0), 1)
-                            await progress(frac)
-                        }
-                        if let gap, at - kept < gap { continue }
-                        kept = at
-                        try await into.append(frame)
-                    }
-                    into.finish()
-                }
-                if let sounds, let onto {
-                    both.addTask(priority: .utility) {
-                        while let piece = try await sounds.next() {
-                            try Task.checkCancellation()
-                            try await onto.append(piece)
-                        }
-                        onto.finish()
-                    }
-                }
-                do {
-                    while try await both.next() != nil {}
-                } catch {
-                    // One failed track must release the other if it is suspended on reader or writer backpressure.
-                    both.cancelAll()
-                    reader.cancelReading()
-                    writer.cancelWriting()
-                    throw error
-                }
+            let stop = DispatchWorkItem {
+                if reader.status == .reading { reader.cancelReading() }
+                if writer.status == .writing { writer.cancelWriting() }
             }
+            try await withTaskCancellationHandler {
+                try await withThrowingTaskGroup(of: Void.self) { both in
+                    both.addTask(priority: .utility) {
+                        var told = Date.distantPast, kept = -Double.infinity
+                        while let frame = try await pictures.next() {
+                            try Task.checkCancellation()
+                            let at = frame.presentationTimeStamp.seconds
+                            if at.isFinite, told.timeIntervalSinceNow < -0.1 {
+                                told = Date()
+                                let frac = min(max((at - start.seconds) / max(length, 0.001), 0), 1)
+                                await progress(frac)
+                            }
+                            if let gap, at - kept < gap { continue }
+                            kept = at
+                            try await into.append(frame)
+                        }
+                        into.finish()
+                    }
+                    if let sounds, let onto {
+                        both.addTask(priority: .utility) {
+                            while let piece = try await sounds.next() {
+                                try Task.checkCancellation()
+                                try await onto.append(piece)
+                            }
+                            onto.finish()
+                        }
+                    }
+                    do {
+                        while try await both.next() != nil {}
+                    } catch {
+                        // One failed track must release the other if it is suspended on reader or writer backpressure.
+                        both.cancelAll()
+                        stop.perform()
+                        throw error
+                    }
+                }
+            } onCancel: {
+                // Cancelling the writer can block. Wake waiting providers and receivers off the UI thread.
+                DispatchQueue.global(qos: .utility).async(execute: stop)
+            }
+            try Task.checkCancellation()
+            guard writer.status == .writing, reader.status != .failed else { throw writer.error ?? reader.error ?? AVError(.unknown) }
+            // Screen recordings can hold the last frame for seconds. Carry that edit through even when
+            // the frame-rate cap drops the last sample, or a sparse video has no audio to mark its end.
+            writer.endSession(atSourceTime: piece?.end ?? film.length)
             await writer.finishWriting()
             try Task.checkCancellation()
             guard writer.status == .completed, reader.status != .failed else { throw writer.error ?? reader.error ?? AVError(.unknown) }
@@ -209,6 +251,7 @@ enum Compress {
         } catch {
             if reader.status == .reading { reader.cancelReading() }
             if writer.status == .writing { writer.cancelWriting() }
+            try Task.checkCancellation()
             throw error
         }
     }

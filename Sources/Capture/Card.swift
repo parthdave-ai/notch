@@ -6,8 +6,7 @@ import UniformTypeIdentifiers
 /// big the file is. Under that a small picture, then the keys.
 ///
 /// COMPRESS makes a smaller copy of a recording, for sending. While it works, ten cells along the
-/// bottom fill from left to right and the size on top shows what the copy is heading for. The
-/// original stays where it is; afterwards the card stands for the copy.
+/// bottom show progress. The original stays on the Desktop and the card offers the finished copy.
 struct Card: View {
     let file: URL
     let picture: CGImage?
@@ -15,22 +14,12 @@ struct Card: View {
     let recording: Bool
     let bytes: Int         // how big the file is
     @State private var shown = false   // slid in
-    @State private var hot = false     // the pointer is on the card: the countdown waits
-    @State private var job: Task<Void, Never>?   // a compression under way
-    @State private var part = 0.0      // how much of it is done, 0 to 1
-    @State private var began = Date()  // when it started
-    @State private var grown = 0       // the bytes of the smaller copy so far
-    @State private var small: URL?     // the smaller copy, once it is finished
-    @State private var cancelledAt = Date.distantPast   // stops a double-press on × from trashing the file right after cancelling COMPRESS
-    @State private var more = false
-    @State private var savingCopy = false
-    @State private var notice: String?
-    @State private var pasteHint = false
-    @State private var countdownID = UUID()
+    @State private var hot = false     // screenshot previews wait while hovered
+    let result: RecordingResult
     private static let recordingWidth: CGFloat = 352
     private var width: CGFloat { recording ? Self.recordingWidth : Self.width }
     private(set) static var pickingDestination = false
-    private static var exporting = false
+    private static var current: RecordingResult?
     private final class ResultPanel: NSPanel {
         override var canBecomeKey: Bool { (contentView as? FirstClickHost<Card>)?.rootView.recording == true }
     }
@@ -40,12 +29,16 @@ struct Card: View {
         return panel
     }()
     static let width: CGFloat = 190, edge: CGFloat = 14   // the restart card has the same width and margin (Restart.swift)
-    private static var compressing = false   // a card is compressing: it keeps its place until that ends
-    static var isBusy: Bool { compressing || exporting }
+    static var isBusy: Bool { current?.busy == true }
 
     /// Clears the card immediately if it is not currently compressing, making room for another bottom-left card.
     static func dismissIfIdle() {
         guard !isBusy else { return }
+        remove()
+    }
+
+    private static func remove() {
+        current = nil
         panel.orderOut(nil)
         panel.contentView = nil
     }
@@ -59,19 +52,21 @@ struct Card: View {
         // The window is a fixed see-through canvas, tall enough for the card at its tallest and wider
         // by a margin, for the spring carries the card a few points past its place as it lands.
         // The card slides and grows inside it; clicks on the empty part fall through.
-        panel.contentView = FirstClickHost(rootView: Card(file: file, picture: picture, title: title, recording: recording, bytes: weight(of: file)))
+        let result = RecordingResult()
+        current = result
+        panel.contentView = FirstClickHost(rootView: Card(file: file, picture: picture, title: title, recording: recording, bytes: weight(of: file), result: result))
         panel.setFrame(CGRect(x: screen.visibleFrame.minX, y: screen.visibleFrame.minY, width: edge + (recording ? recordingWidth : width) + edge, height: edge + 210), display: true)
         panel.orderFrontRegardless()
         return true
     }
 
     var body: some View {
-        let file = small ?? self.file
+        let file = result.compressed?.file ?? self.file
         VStack(spacing: 0) {
             if recording {
                 recordingHeader(file)
                 hairline
-                if job != nil { working.padding(8) }
+                if result.job != nil { working.padding(8) }
                 else { recordingActions(file) }
             } else {
                 HStack(spacing: 7) {
@@ -87,19 +82,20 @@ struct Card: View {
         .font(mono(11)).tracking(recording ? 0 : 1).foregroundStyle(.white).lineLimit(1)
         .frame(width: width)
         .background(.black)
-        .overlay(alignment: .bottomLeading) { Countdown(paused: hot || !shown || job != nil || more || savingCopy, done: leave).id(countdownID) }   // a finished copy starts the six seconds again
-        .onHover { hot = $0 }
+        .overlay(alignment: .bottomLeading) {
+            Countdown(paused: !shown || (recording ? result.dismissAfter == nil : hot), seconds: result.dismissAfter ?? 6) {
+                if !result.busy { leave() }
+            }.id(result.countdownID)
+        }
+        .onHover { inside in
+            if recording, inside, !hot, shown { result.restartCountdown() }
+            hot = inside
+        }
+        .allowsHitTesting(shown)
         .offset(x: shown ? 0 : -Card.edge - width)
         .padding([.leading, .bottom], Card.edge)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         .onAppear { withAnimation(spring) { shown = true } }
-        .onDisappear {
-            if let job {
-                job.cancel()
-                self.job = nil
-                Card.compressing = false
-            }
-        }
     }
 
     private func thumbnail(_ url: URL, width: CGFloat, height: CGFloat) -> some View {
@@ -116,17 +112,24 @@ struct Card: View {
             thumbnail(url, width: 95, height: 59)
                 .clipShape(RoundedRectangle(cornerRadius: 4))
             VStack(alignment: .leading, spacing: 5) {
-                Text(notice ?? (job != nil ? "Compressing…" : small != nil ? "Smaller copy ready" : "Saved to Desktop"))
+                Text(result.notice ?? (result.job != nil ? "Compressing…" : "Saved to Desktop"))
                     .font(mono(13).weight(.semibold))
                 Text(url.lastPathComponent).truncationMode(.middle)
-                if pasteHint { Text("⌘V to paste").foregroundStyle(gray) }
+                if result.pasteHint { Text("⌘V to paste").foregroundStyle(gray) }
                 else {
-                    Text(title + "  ·  " + Format.fileSize(small == nil ? bytes : grown)
-                        + (small == nil ? "" : "  ·  " + String(Preset.saved(grown, of: bytes)) + "% smaller"))
+                    Text(title + "  ·  " + Format.fileSize(result.compressed?.bytes ?? bytes)
+                        + (result.compressed.map { "  ·  " + String(Preset.saved($0.bytes, of: bytes)) + "% smaller" } ?? ""))
                         .foregroundStyle(gray)
                 }
             }
             Spacer(minLength: 0)
+            Button(action: leave) {
+                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                    .frame(width: 24, height: 24).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).keyboardShortcut(.cancelAction)
+            .accessibilityLabel("Dismiss recording notification")
+            .help("Dismiss recording notification")
         }
         .padding(10)
     }
@@ -134,45 +137,37 @@ struct Card: View {
     private func recordingActions(_ url: URL) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                RecordingAction(name: small == nil ? "Copy file" : "Copy smaller file", icon: "doc.on.doc") {
+                RecordingAction(name: result.compressed == nil ? "Copy file" : "Copy smaller file", icon: "doc.on.doc") {
                     let copied = copy(url)
-                    feedback(copied ? "File copied" : "Copy failed", paste: copied)
+                    result.feedback(copied ? "File copied" : "Copy failed", paste: copied)
                 }
-                if small == nil {
+                if result.compressed == nil {
                     divider
                     RecordingAction(name: "Compress", icon: "arrow.down.right.and.arrow.up.left") { compress() }
                 }
                 divider
                 RecordingAction(name: "Show in Finder", icon: "folder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                 divider
-                RecordingAction(name: "More", icon: "ellipsis") { more.toggle() }.frame(width: 44)
+                RecordingAction(name: "More", icon: "ellipsis") { result.more.toggle(); result.restartCountdown() }.frame(width: 44)
             }
-            if more {
+            if result.more {
                 hairline
                 HStack(spacing: 12) {
                     Button("Save a copy as…") { saveCopy(url) }
                     Spacer()
                     Button("Move to Trash") {
                         do { try FileManager.default.trashItem(at: url, resultingItemURL: nil); leave() }
-                        catch { feedback("Couldn’t move to Trash") }
+                        catch { result.feedback("Couldn’t move to Trash") }
                     }
-                    Button("Dismiss") { leave() }
                 }
                 .buttonStyle(.plain).padding(.horizontal, 10).frame(height: 30)
             }
         }
-        .disabled(savingCopy)
+        .disabled(result.saving)
         .padding(.bottom, 3)
     }
 
     private var divider: some View { Rectangle().fill(unlit).frame(width: 0.5, height: 33) }
-
-    private func feedback(_ message: String, paste: Bool = false) {
-        notice = message
-        pasteHint = paste
-        more = false
-        countdownID = UUID()
-    }
 
     private func saveCopy(_ url: URL) {
         guard !Self.isBusy else { return }
@@ -181,28 +176,25 @@ struct Card: View {
         picker.nameFieldStringValue = url.lastPathComponent
         if let type = UTType(filenameExtension: url.pathExtension) { picker.allowedContentTypes = [type] }
         picker.canCreateDirectories = true
-        more = false
-        savingCopy = true
-        Self.exporting = true
+        result.more = false
+        result.saving = true
         Self.pickingDestination = true
         NSApp.activate(ignoringOtherApps: true)
         picker.begin { response in
             Self.pickingDestination = false
             DispatchQueue.main.async { (NSApp.delegate as? AppDelegate)?.restoreFocus() }
             guard response == .OK, let destination = picker.url else {
-                savingCopy = false
-                Self.exporting = false
-                countdownID = UUID()
+                result.saving = false
+                result.restartCountdown()
                 return
             }
-            feedback("Saving copy…")
+            result.feedback("Saving copy…")
             Task {
                 do {
                     try await Task.detached(priority: .utility) { try RecordingCopy.write(from: url, to: destination) }.value
-                    feedback("Saved to " + destination.deletingLastPathComponent().lastPathComponent)
-                } catch { feedback("Couldn’t save copy") }
-                savingCopy = false
-                Self.exporting = false
+                    result.feedback("Saved to " + destination.deletingLastPathComponent().lastPathComponent)
+                } catch { result.feedback("Couldn’t save copy") }
+                result.saving = false
             }
         }
     }
@@ -213,7 +205,6 @@ struct Card: View {
             key("SHOW") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
             Spacer(minLength: 0)
             Cross {
-                guard Date().timeIntervalSince(cancelledAt) >= 0.5 else { return }   // ignore a bounce right after cancelling COMPRESS
                 try? FileManager.default.trashItem(at: file, resultingItemURL: nil)   // to the Trash, so it can be put back
                 leave()
             }
@@ -223,19 +214,17 @@ struct Card: View {
         .padding(.leading, 2).padding(.bottom, 6)   // 2pt and the key's own 6 put the first word on the picture's left edge
     }
 
-    /// What takes the keys' place during a compression: the time left, the × that stops it, the ten cells.
+    /// Shows the time left, a separate cancellation action, and the ten progress cells.
     private var working: some View {
-        let clamped = min(max(part, 0), 1)
-        let left = max(0, Int(Date().timeIntervalSince(began) * (1 - clamped) / max(clamped, 0.001)))
+        let clamped = result.fraction
+        let left = max(0, Int(Date().timeIntervalSince(result.began) * (1 - clamped) / max(clamped, 0.001)))
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
                 plain(Text(clamped > 0.03 ? Format.duration(left) + " LEFT" : " ")).foregroundStyle(gray)
                 Spacer(minLength: 0)
-                Cross {
-                    cancelledAt = Date()
-                    job?.cancel()
-                }
-                .accessibilityLabel("Cancel compression").help("Cancel compression")
+                Button("Cancel") { result.cancelCompression() }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Cancel compression").help("Cancel compression")
             }
             .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 2) {
@@ -252,30 +241,11 @@ struct Card: View {
 
     /// Makes the smaller copy next to the original, under the same name with "small" added (numbered if taken).
     private func compress() {
-        guard job == nil, small == nil else { return }
-        notice = nil; pasteHint = false; more = false
-        (part, grown, began) = (0, 0, Date())
-        if !shown { withAnimation(spring) { shown = true } }
-        Card.compressing = true
-        let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Compressing recording")
-        job = Task { @MainActor in
-            defer {
-                ProcessInfo.processInfo.endActivity(awake)
-                job = nil
-                Card.compressing = false
-            }
-            do {
-                let copy = try await Compress.run(file, beside: file) { now in
-                    if job != nil { part = min(max(now, 0), 1) }
-                }
-                if let copy {
-                    (grown, small) = (copy.bytes, copy.file)
-                    countdownID = UUID()
-                } else { feedback("Original is already smaller") }
-            } catch {
-                if !Task.isCancelled { feedback("Compression failed"); Log.failed(.capture, "COMPRESS could not make the smaller copy", error: error) }   // stopped with the ×: not a failure
-            }
-        }
+        result.compress({ progress in
+            try await Compress.run(file, beside: file, progress: progress)
+        }, failed: { error in
+            Log.failed(.capture, "COMPRESS could not make the smaller copy", error: error)
+        })
     }
 
     /// A shot goes on the clipboard as the picture itself, a recording as its file.
@@ -288,19 +258,17 @@ struct Card: View {
         }
     }
 
-    /// Slides the card away, then takes its window down unless a newer card has moved in or compression started.
+    /// Closing a notification leaves its file operation running. A replacement card owns its own deadline.
     private func leave() {
-        guard !Card.isBusy, job == nil else { return }
-        withAnimation(spring) { shown = false } completion: {
-            guard !Card.isBusy, job == nil,
-                  (Card.panel.contentView as? FirstClickHost<Card>)?.rootView.file == file else { return }
-            Card.panel.orderOut(nil)
-            Card.panel.contentView = nil   // lets go of the picture
+        guard shown, Self.current === result else { return }
+        withAnimation(.easeOut(duration: 0.15)) { shown = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            if Self.current === result { Self.remove() }
         }
     }
 }
 
-/// The × that ends a row of keys. It throws the file away, or stops a compression, so it goes red under the pointer.
+/// The screenshot Trash key goes red under the pointer.
 private struct Cross: View {
     let action: () -> Void
     @State private var hot = false
@@ -318,11 +286,18 @@ private struct Cross: View {
 struct Countdown: View {
     let paused: Bool
     let done: () -> Void
-    private static let time = 6.0   // seconds
-    @State private var left = Countdown.time
+    let seconds: Double
+    @State private var left: Double
+
+    init(paused: Bool, seconds: Double = 6, done: @escaping () -> Void) {
+        self.paused = paused
+        self.seconds = seconds
+        self.done = done
+        _left = State(initialValue: seconds)
+    }
 
     var body: some View {
-        Rectangle().fill(.white).frame(height: 2).scaleEffect(x: left / Countdown.time, anchor: .leading)
+        Rectangle().fill(.white).frame(height: 2).scaleEffect(x: left / seconds, anchor: .leading)
             .task(id: paused) {
                 // 30 steps a second, and only this line is redrawn. A change of `paused` restarts the loop.
                 // Each step takes off the time that really passed; a sleep always runs a little long.

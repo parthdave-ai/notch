@@ -19,6 +19,14 @@ enum Preset: String, CaseIterable {
 
     /// Bits a second for the one sound track: plain AAC (see `Compress`).
     static let sound = 96_000
+
+    /// Preserve a mono microphone track and cap AAC at the source's aggregate rate for a mix.
+    /// The minimum leaves enough bits for intelligible audio when a silent section has very few stored bytes.
+    static func audioBits(channels: Int, sourceBits: Double?) -> Int {
+        let ceiling = channels == 1 ? 48_000 : sound
+        guard let sourceBits, sourceBits.isFinite, sourceBits > 0 else { return ceiling }
+        return Int(min(Double(ceiling), max(channels == 1 ? 24_000 : 48_000, sourceBits)))
+    }
     /// The largest video WhatsApp sends as a video on a slow connection, in bytes, by its own help pages (November
     /// 2026); on a fast one it takes 100 MB. Anything larger has to go as a document.
     static let whatsappLimit = 64_000_000
@@ -56,6 +64,31 @@ enum Preset: String, CaseIterable {
         }
     }
 
+    /// One additional sharing encode when the first copy actually weighs at least as much as the input.
+    func smallerPlan(after first: Plan, sourceBytes: Int, seconds: Double, audioBits: Int) -> Plan? {
+        guard seconds.isFinite, seconds > 0, sourceBytes > 0 else { return nil }
+        let size = CGSize(width: first.width, height: first.height)
+        let available = Double(sourceBytes) * 8 / seconds * 0.72 - Double(audioBits)
+        switch self {
+        case .best:
+            return nil
+        case .balanced:
+            let fitted = Self.fit(size, long: 1280, short: 720)
+            // For moving footage, spend a fraction of its actual input bitrate. Sparse desktop captures
+            // can fall below even a small fixed bitrate, so keep their second pass in quality mode.
+            if available >= 160_000 {
+                return Plan(width: fitted.width, height: fitted.height, bits: Int(min(available, 1_600_000)), rate: 30)
+            }
+            return Plan(width: fitted.width, height: fitted.height, quality: 0.36, rate: 30)
+        case .whatsapp:
+            guard let initialBits = first.bits else { return nil }
+            // Below this budget, a second H.264 pass would sacrifice legibility for a tiny file.
+            guard available >= 100_000, available < Double(initialBits) else { return nil }
+            let fitted = Self.fit(size, long: 854, short: 480)
+            return Plan(width: fitted.width, height: fitted.height, h264: true, bits: Int(available), rate: 30, fits: first.fits)
+        }
+    }
+
     /// `size` scaled down, never up, until its long side is at most `long` and its short side at most `short`, with
     /// even sides, as the encoder wants. A tall video is fitted as it stands, not as if it lay on its side.
     static func fit(_ size: CGSize, long: CGFloat, short: CGFloat) -> (width: Int, height: Int) {
@@ -71,18 +104,18 @@ enum Preset: String, CaseIterable {
     }
 
     /// What a copy written at a fixed number of bits a second will weigh, in bytes.
-    static func weight(bits: Int, seconds: Double, sound: Bool) -> Int {
-        Int(Double(bits + (sound ? Preset.sound : 0)) / 8 * seconds)
+    static func weight(bits: Int, seconds: Double, sound: Bool, audioBits: Int = Preset.sound) -> Int {
+        Int(Double(bits + (sound ? audioBits : 0)) / 8 * seconds)
     }
 
     /// What the whole copy will weigh, in bytes, guessed from short pieces of it compressed as a test. Each piece
     /// begins with a full picture, far heavier than the ones after it, and the real copy has one only every
     /// `keyEvery` pictures: so the two kinds are counted apart. `key` is the weight of one full picture, `others` the
     /// weight of the `frames` pictures that followed, `total` how many pictures the whole copy will have.
-    static func estimate(key: Int, others: Int, frames: Int, total: Int, seconds: Double, sound: Bool) -> Int {
+    static func estimate(key: Int, others: Int, frames: Int, total: Int, seconds: Double, sound: Bool, audioBits: Int = Preset.sound) -> Int {
         let keys = max(1, Int((Double(total) / Double(Preset.keyEvery)).rounded(.up)))
         let picture = Double(keys * key) + Double(max(total - keys, 0)) * Double(others) / Double(max(frames, 1))
-        return Int((picture + (sound ? Double(Preset.sound) / 8 * seconds : 0)) * 1.01)   // the file's own bookkeeping adds about 1%
+        return Int((picture + (sound ? Double(audioBits) / 8 * seconds : 0)) * 1.01)   // the file's own bookkeeping adds about 1%
     }
 
     /// How much smaller `now` is than `was`, in whole percent: 85 for a copy that is 15% of the original. Never

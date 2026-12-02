@@ -16,7 +16,7 @@ private final class SelectionPanel: NSPanel {
 final class Selection: NSView {
     private enum Step { case picking, chosen, recording }
     private var step = Step.picking
-    var paused = false { didSet { needsDisplay = true } }
+    var paused = false { didSet { for window in borders { (window.contentView as? BorderView)?.paused = paused } } }
     var onStart: (@MainActor () -> Void)?   // pressing Return while recording options are up starts the recording
     private var start: CGPoint?
     private var box = CGRect.zero
@@ -24,6 +24,7 @@ final class Selection: NSView {
     private var incognito = false
     private var done: (@MainActor (Selection, CGRect?) -> Void)?
     private var panel: NSPanel?
+    private var borders: [NSPanel] = []
 
     static func pick(on screen: NSScreen, stays: Bool, incognito: Bool = false, done: @escaping @MainActor (Selection, CGRect?) -> Void) {
         let panel = SelectionPanel(floating: screen.frame, level: .screenSaver)
@@ -49,8 +50,7 @@ final class Selection: NSView {
     /// and moves the outline into a click-through border panel that can never intercept input.
     func record() {
         guard let old = panel else { return }
-        let outer = box.insetBy(dx: -3, dy: -3)
-        let frame = CGRect(x: old.frame.minX + outer.minX, y: old.frame.maxY - outer.maxY, width: outer.width, height: outer.height)
+        let region = CGRect(x: old.frame.minX + box.minX, y: old.frame.maxY - box.maxY, width: box.width, height: box.height)
         step = .recording
         onStart = nil
         (old as? SelectionPanel)?.resigned = nil
@@ -59,21 +59,24 @@ final class Selection: NSView {
         old.resignKey()
         old.orderOut(nil)
         old.close()
+        panel = nil
         NSCursor.arrow.set()
         (NSApp.delegate as? AppDelegate)?.restoreFocus()
 
-        let border = NSPanel(floating: frame, level: .screenSaver)
-        border.ignoresMouseEvents = true
-        box.origin = CGPoint(x: 3, y: 3)
-        border.contentView = self
-        panel = border
-        needsDisplay = true
-        border.orderFrontRegardless()
+        borders = RecordingBorder.allCases.map { edge in
+            let border = NSPanel(floating: edge.frame(around: region), level: .screenSaver)
+            border.ignoresMouseEvents = true
+            border.contentView = BorderView(edge: edge)
+            border.orderFrontRegardless()
+            return border
+        }
     }
 
     /// Takes the overlay off the screen without calling `done`.
     func close() {
         onStart = nil
+        for border in borders { border.orderOut(nil); border.close() }
+        borders = []
         if let old = panel {
             (old as? SelectionPanel)?.resigned = nil
             old.contentView = nil
@@ -171,5 +174,21 @@ final class Selection: NSView {
             close()
         }
         done?(self, rect)
+    }
+}
+
+private final class BorderView: NSView {
+    let edge: RecordingBorder
+    var paused = false { didSet { needsDisplay = true } }
+
+    init(edge: RecordingBorder) {
+        self.edge = edge
+        super.init(frame: .zero)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        (paused ? NSColor.white : NSColor(red)).setFill()
+        for stroke in edge.strokes(in: bounds) { stroke.fill() }
     }
 }

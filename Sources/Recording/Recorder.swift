@@ -3,28 +3,26 @@ import AVFoundation
 import Accelerate
 import os
 
-/// What the three quality levels mean: how good the picture is (0 to 1), whether frames may lean on the
-/// next one as well as the last, the kind of AAC and the bits a second for the Mac's sound, and the bits
+/// What the three quality levels mean: how good the picture is (0 to 1), the kind of AAC
+/// and the bits a second for the Mac's sound, and the bits
 /// a second for the microphone. Chosen by measuring on this Mac:
 ///   SMALL     text is clean to read, with faint haze around letters only when zoomed in (38 dB)
 ///   BALANCED  no visible difference at normal size (45 dB)
 ///   SHARP     text cannot be told from the screen even when zoomed in (51 dB)
 /// SMALL stores sound in the high-efficiency kind of AAC, which at 64 kbit/s measured as close to the
 /// original as the plain kind does at 96. Voices need less: 48 kbit/s is already clean.
-/// Leaning on the next frame saves a third on scrolling text; at SMALL it measured no smaller, so it is off there.
 private let qualities = [
-    "SMALL": (picture: 0.55, reorder: false, codec: kAudioFormatMPEG4AAC_HE, sound: 64_000, voice: 48_000),
-    "BALANCED": (picture: 0.7, reorder: true, codec: kAudioFormatMPEG4AAC, sound: 128_000, voice: 64_000),
-    "SHARP": (picture: 0.85, reorder: true, codec: kAudioFormatMPEG4AAC, sound: 192_000, voice: 96_000),
+    "SMALL": (picture: 0.55, codec: kAudioFormatMPEG4AAC_HE, sound: 64_000, voice: 48_000),
+    "BALANCED": (picture: 0.7, codec: kAudioFormatMPEG4AAC, sound: 128_000, voice: 64_000),
+    "SHARP": (picture: 0.85, codec: kAudioFormatMPEG4AAC, sound: 192_000, voice: 96_000),
 ]
 
 /// Records one region of the screen, plus sound, straight into a small HEVC file.
 /// The Mac's own video chip does the compressing, and the screen only sends a frame when
 /// something changed, so a still screen costs almost nothing.
 ///
-/// Three steps. `prepare` starts watching the screen without saving anything, so it can run while
-/// the options are still being chosen. `start` begins the file at that very moment: its first frame
-/// is the picture that was on screen when START was pressed. `stop` finishes the file.
+/// START prepares one stream and opens the writer. Keep its first delivered screen update
+/// while the writer opens so a still desktop can be recorded. `stop` finishes the file.
 final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private let queue = DispatchQueue(label: "notch.recorder")   // every frame and every write happens here, never on the main thread
     private var stream: SCStream?
@@ -34,7 +32,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var tracks: [SCStreamOutputType: AVAssetWriterInput.SampleBufferReceiver] = [:]
     private var began = CMTime.positiveInfinity   // the moment START was pressed; nothing older goes into the file
     private var first: CMSampleBuffer?            // the newest picture from before START; it opens the file
-    private var rolling = false                   // true once the file holds a picture
+    private var frames = RecordingFrameOrder()
     private var held: CMTime?                     // when the pause under way began; nil while recording
     private var gap = CMTime.zero                 // the time spent paused so far: taken off every timestamp written after
     private var metered = SCStreamOutputType.audio
@@ -44,7 +42,6 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Starts watching `region`. `sound` adds what the Mac is playing, `mic` the microphone (as a second
     /// sound track). `keeping` lists Notch windows that belong in the picture; see `Region.source`.
     /// The quality and frame rate come from the settings "quality" (SMALL, BALANCED, SHARP) and "fps" (30, 60).
-    /// To change an option afterwards, `stop` this recorder and prepare a new one.
     func prepare(_ region: Region, in content: SCShareableContent, keeping: [Int], mic: Bool, sound: Bool, lost: @escaping () -> Void) async throws {
         let (filter, config) = try region.source(in: content, keeping: keeping)
         let settings = UserDefaults.standard
@@ -55,7 +52,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         config.width = max(2, config.width & ~1)
         config.height = max(2, config.height & ~1)
         config.sourceRect.size = CGSize(width: CGFloat(config.width) / scale, height: CGFloat(config.height) / scale)
-        config.minimumFrameInterval = CMTime(value: 1, timescale: settings.integer(forKey: Prefs.fps) == 30 ? 30 : 60)   // at most this many frames a second
+        let fps: Int32 = settings.integer(forKey: Prefs.fps) == 30 ? 30 : 60
+        config.minimumFrameInterval = CMTime(value: 1, timescale: fps)
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange   // the encoder's own format, so nothing is converted
         config.colorSpaceName = CGColorSpace.sRGB
         config.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
@@ -65,20 +63,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         config.excludesCurrentProcessAudio = true
         config.captureMicrophone = mic
 
-        // Constant quality instead of a fixed bitrate: text stays sharp at any size, and the file
-        // only grows when the picture actually moves.
-        inputs = [.screen: AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: config.width, AVVideoHeightKey: config.height,
-            AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
-                                        AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-                                        AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
-            AVVideoCompressionPropertiesKey: [
-                AVVideoQualityKey: quality.picture,
-                AVVideoMaxKeyFrameIntervalKey: 600,          // a full frame every 600 changes: 10 s when busy, minutes when still
-                AVVideoMaxKeyFrameIntervalDurationKey: 0,    // no time-based rule; full frames are the bulk of a quiet recording
-                AVVideoAllowFrameReorderingKey: quality.reorder,
-            ] as [String: Any],
-        ])]
+        inputs = [.screen: Self.videoInput(width: config.width, height: config.height, quality: quality.picture, fps: fps)]
         func track(_ codec: AudioFormatID, channels: Int, bitrate: Int) -> AVAssetWriterInput {
             AVAssetWriterInput(mediaType: .audio, outputSettings: [
                 AVFormatIDKey: codec, AVSampleRateKey: 48000, AVNumberOfChannelsKey: channels, AVEncoderBitRateKey: bitrate,
@@ -106,8 +91,27 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         self.stream = stream
     }
 
+    private static func videoInput(width: Int, height: Int, quality: Double, fps: Int32) -> AVAssetWriterInput {
+        // Constant quality instead of a fixed bitrate: text stays sharp at any size, and the file
+        // only grows when the picture actually moves.
+        AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: width, AVVideoHeightKey: height,
+            AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                                        AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                                        AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
+            AVVideoCompressionPropertiesKey: [
+                AVVideoQualityKey: quality,
+                AVVideoMaxKeyFrameIntervalKey: 600,          // a full frame every 600 changes: 10 s when busy, minutes when still
+                AVVideoMaxKeyFrameIntervalDurationKey: 0,    // no time-based rule; full frames are the bulk of a quiet recording
+                // A live encoder should release each WindowServer surface without waiting for future frames.
+                AVVideoAllowFrameReorderingKey: false,
+                AVVideoExpectedSourceFrameRateKey: fps,
+            ] as [String: Any],
+        ])
+    }
+
     /// Begins the file at `url`, counting from this very moment. Call it after `prepare` has returned.
-    func start(to url: URL) throws {
+    func start(to url: URL) async throws {
         let now = CMClockGetTime(CMClockGetHostTimeClock())
         try queue.sync {
             let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
@@ -154,14 +158,19 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func stream(_: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard sample.isValid else { return }
+        guard sample.isValid, sample.presentationTimeStamp.isNumeric else { return }
         if type == .screen {
             // Skip the "nothing changed" notices; they carry no picture.
             let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
             guard info?[.status] as? Int == SCFrameStatus.complete.rawValue else { return }
-            // Before START, and during a pause, only remember the picture. The same goes for a frame that was
-            // still on its way when START was pressed, and for as long as the file has not taken its first picture.
-            guard held == nil, sample.presentationTimeStamp >= began, opened() else { first = sample; return }
+            if writer == nil || held != nil { first = sample; return }
+            if sample.presentationTimeStamp < began {
+                // A pre-start update may arrive after the first picture of this segment was already written.
+                // Saving it again would inject the older image at the same timestamp.
+                if frames.canWrite(began, removing: gap) { first = sample }
+                return
+            }
+            guard opened() else { first = sample; return }
         } else if held == nil, sample.presentationTimeStamp >= began, type == metered, let data = sample.dataBuffer,
                   sample.formatDescription?.audioStreamBasicDescription.map({ $0.mFormatFlags & kAudioFormatFlagIsFloat != 0 }) == true {
             // The sound arrives as plain 32-bit numbers between -1 and 1; the meter wants the largest.
@@ -191,6 +200,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Hands one picture or stretch of sound to the file. False if the file was not ready for it.
     @discardableResult private func write(_ sample: CMSampleBuffer, _ type: SCStreamOutputType) -> Bool {
         var sample = sample
+        if type == .screen, !frames.canWrite(sample.presentationTimeStamp, removing: gap) { return true }
         if gap != .zero {   // after a pause, every timestamp moves back by the time spent paused
             guard let moved = try? CMSampleBuffer(copying: sample, withNewTiming: sample.sampleTimingInfos().map({
                 CMSampleTimingInfo(duration: $0.duration, presentationTimeStamp: $0.presentationTimeStamp - gap, decodeTimeStamp: .invalid)
@@ -198,7 +208,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             sample = moved
         }
         guard (try? tracks[type]?.appendImmediately(CMReadySampleBuffer(unsafeBuffer: sample))) == true else { return false }
-        if type == .screen { rolling = true }
+        if type == .screen { frames.didWrite(at: sample.presentationTimeStamp) }
         return true
     }
 
@@ -220,13 +230,13 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         try? await stream?.stopCapture()
         stream = nil
         let (writer, rolled): (AVAssetWriter?, Bool) = queue.sync {
-            defer { self.writer = nil; tracks = [:]; first = nil; began = .positiveInfinity; held = nil; gap = .zero }
+            defer { self.writer = nil; tracks = [:]; first = nil; began = .positiveInfinity; frames = RecordingFrameOrder(); held = nil; gap = .zero }
             guard let writer = self.writer else { return (nil, false) }
             guard writer.status == .writing else { return (writer, false) }
             if held == nil { _ = opened() }   // a picture cached during a pause belongs only in a resumed recording
-            if rolling { writer.endSession(atSourceTime: (held ?? end) - gap) }   // keep the last frame on screen until the moment of stopping, or of the pause it stopped in
+            if frames.hasPicture { writer.endSession(atSourceTime: (held ?? end) - gap) }   // keep the last frame on screen until the moment of stopping, or of the pause it stopped in
             tracks.values.forEach { $0.finish() }
-            return (writer, rolling)
+            return (writer, frames.hasPicture)
         }
         guard let writer else { return nil }
         guard rolled else {   // no picture ever arrived; cancelling also removes the empty file

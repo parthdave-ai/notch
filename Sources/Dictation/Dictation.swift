@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import CoreAudio
 
@@ -22,7 +23,7 @@ struct Word {
     var started: Date?    // when listening began; nil when not dictating
     var copied: Int?      // the word count the notch shows after a stop; nil again two seconds later
     var done = false      // the text really is on the clipboard
-    var pasted = false    // and it went into a text box as well
+    var pasted: Bool? = false    // nil when the paste was sent to an editor that did not expose its text field
     private(set) var words: [Word] = []
     private var revealed = (count: 0, at: Date(), rate: 8.0)   // see `shown(at:)`
 
@@ -352,7 +353,8 @@ struct Word {
         let generation = sessionID
         preparingSwitch?.cancel()
         let delayed = usesLocalModel || recognizer.changedModel
-        let target = delayed && UserDefaults.standard.bool(forKey: Prefs.paste) ? DictationPasteTarget() : nil
+        let target = UserDefaults.standard.bool(forKey: Prefs.paste)
+            ? (NSApp.delegate as? AppDelegate)?.dictationRecipient.flatMap { DictationPasteTarget.capture(in: $0) } : nil
         let activeEngine = engine
         finishingSession = recognizer
         finishingModel = delayed ? modelName : nil
@@ -370,9 +372,20 @@ struct Word {
                 do {
                     try await recognizer.finish()
                     guard self.sessionID == generation else { return }
+                    if let target, NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid(),
+                       let delegate = NSApp.delegate as? AppDelegate,
+                       delegate.dictationRecipient?.processIdentifier == target.app.processIdentifier {
+                        delegate.restoreFocus()
+                        // Activation takes a run-loop turn. Never displace a different app the user switched to.
+                        for _ in 0..<8 {
+                            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid() else { break }
+                            try await Task.sleep(for: .milliseconds(25))
+                        }
+                    }
+                    guard self.sessionID == generation else { return }
                     self.finishingModel = nil
                     self.finishingSession = nil
-                    self.finished(allowPaste: target?.stillFocused ?? true)
+                    self.finished(target: target)
                 } catch {
                     guard self.sessionID == generation else { return }
                     self.finishingModel = nil
@@ -405,12 +418,12 @@ struct Word {
         finishingSession?.cancel()
     }
 
-    private func finished(allowPaste: Bool) {
+    private func finished(target: DictationPasteTarget?) {
         pending = false
         let text = (settled + guess).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { copied = nil; return say("NO SPEECH") }
-        let landed = deliver(text, allowPaste: allowPaste)
-        pasted = landed == true
+        let landed = deliver(text, to: target)
+        pasted = landed
         if landed == false, !incognito { Sound.copied.play() }   // on the clipboard only: one quiet note says "paste it yourself"
         // The first time it could not go into the box for want of Accessibility, the notch says so after the band, once
         // ever. Not in INCOGNITO, which shows nothing: a later dictation says it instead.

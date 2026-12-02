@@ -3,6 +3,14 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.23 - 2026-12-01
+
+### Fixed
+- Dictation keeps track of the editor that had the insertion point when you stopped. If you switch fields while transcription finishes, the text stays on the clipboard for manual paste.
+- Recording begins when you press Start. Smaller border and overlay windows reduce the work macOS does to composite the selected area.
+- Recording compression preserves mono audio and the final held video frame. Size estimates are advisory. Sharing presets can try one smaller encode when the first copy is too large, and keep it only if it actually saves space.
+- Recording notifications can be dismissed after an export, cancellation, or error. Closing a notification during compression lets the export continue.
+
 ## 0.10.22 - 2026-11-30
 
 ### Changed
