@@ -68,7 +68,7 @@ struct SettingsView: View {
             pages
         }
         .font(mono(12)).lineLimit(1).foregroundStyle(.white)
-        .tint(.accentColor)
+        .tint(gray)
         .frame(width: 646, height: 548)
         .background(.black)
         .task(id: looking ? page : nil) { if looking { await refresh(page) } }
@@ -258,11 +258,15 @@ struct SettingsView: View {
                     .help(AppInfo.versionLine)
             }
             Spacer(minLength: 4)
-            Button(updates.ready == nil ? "Check for Updates" : "Install and Restart") {
+            Button {
                 if updates.ready == nil { updates.check() } else { updates.install() }
+            } label: {
+                Text(updates.ready == nil ? "Check for Updates" : "Install and Restart")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.black)
             }
-            .font(.system(size: 12, weight: .semibold))
             .buttonStyle(.borderedProminent)
+            .tint(.white)
             .disabled(updates.busy)
             .accessibilityLabel(updates.ready == nil ? "Check for updates" : "Install update and restart")
         }

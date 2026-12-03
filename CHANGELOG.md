@@ -3,6 +3,12 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.34 - 2026-12-03
+
+### Changed
+
+- Settings uses graphite switches and a light update button with dark text to match the rest of Notch.
+
 ## 0.10.33 - 2026-12-03
 
 ### Changed
