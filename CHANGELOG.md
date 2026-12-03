@@ -3,6 +3,13 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.33 - 2026-12-03
+
+### Changed
+
+- System Settings groups software updates and preferences into cards. Automatic Updates, Start at Login, Sound Effects and Incognito use native switches. Permissions open macOS settings and Copy Report is a labeled button.
+- The Notch page uses individual switches for gauges and tools. Shortcut assignments are displayed as keycaps.
+
 ## 0.10.32 - 2026-12-03
 
 ### Fixed

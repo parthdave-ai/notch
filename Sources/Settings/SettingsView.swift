@@ -68,7 +68,7 @@ struct SettingsView: View {
             pages
         }
         .font(mono(12)).lineLimit(1).foregroundStyle(.white)
-        .tint(.gray)
+        .tint(.accentColor)
         .frame(width: 646, height: 548)
         .background(.black)
         .task(id: looking ? page : nil) { if looking { await refresh(page) } }
@@ -98,7 +98,8 @@ struct SettingsView: View {
                     } label: {
                         HStack(spacing: 7) {
                             Image(systemName: item.icon).frame(width: 17)
-                            Text(item.rawValue).fixedSize(horizontal: true, vertical: false)
+                            Text(item.rawValue).font(.system(size: 13, weight: page == item ? .semibold : .medium))
+                                .fixedSize(horizontal: true, vertical: false)
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 8).frame(height: 35)
@@ -115,7 +116,7 @@ struct SettingsView: View {
             Rectangle().fill(unlit).frame(width: 0.5)
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
-                    Text(page.rawValue).font(mono(21).weight(.semibold)).accessibilityAddTraits(.isHeader)
+                    Text(page.rawValue).font(.system(size: 22, weight: .semibold)).accessibilityAddTraits(.isHeader)
                     Spacer()
                     if page == .hyperKey || page == .snapping {
                         Toggle(page == .hyperKey ? "Enable Hyper Key" : "Enable window snapping",
@@ -147,13 +148,12 @@ struct SettingsView: View {
                         case .shortcuts:
                             shortcuts
                         case .system:
-                            updateSettings
-                            rule
-                            system
-                            rule
-                            permissions
-                            rule
-                            report
+                            VStack(alignment: .leading, spacing: 12) {
+                                settingsCard { updateSettings }
+                                settingsCard { system }
+                                permissions
+                                report
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -204,51 +204,76 @@ struct SettingsView: View {
         }
     }
 
-    /// Where each permission stands, ON, OFF or NOT ASKED, and a way to its list in System Settings.
+    private func settingsCard(@ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 0, content: content)
+            .padding(.horizontal, 12).padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(white: 0.085), in: .rect(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.14)).allowsHitTesting(false) }
+    }
+
     @ViewBuilder private var permissions: some View {
         title("PERMISSIONS")
-        caption(Text("PRESS A ROW FOR SYSTEM SETTINGS")).padding(.leading, 8).padding(.bottom, 6)
-        ForEach(Permissions.Kind.allCases, id: \.self) { kind in
-            row { Permissions.openSettings(for: kind) } label: {
-                Text(kind.rawValue)
-                Spacer()
-                Text(states[kind] ?? "…")
+        settingsCard {
+            ForEach(Permissions.Kind.allCases, id: \.self) { kind in
+                if kind != Permissions.Kind.allCases.first { Divider() }
+                Button { Permissions.openSettings(for: kind) } label: {
+                    HStack(spacing: 8) {
+                        Text(kind.rawValue.capitalized)
+                        Spacer()
+                        Text((states[kind] ?? "…").capitalized).foregroundStyle(.secondary)
+                        Image(systemName: "arrow.up.right.square").foregroundStyle(.secondary)
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(minHeight: 32).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open " + kind.rawValue.capitalized + " in System Settings")
+                .accessibilityValue(states[kind] ?? "Unknown")
             }
         }
     }
 
-    /// COPY REPORT keeps diagnostics on the clipboard.
     @ViewBuilder private var report: some View {
-        // What this Mac is and how the app is set up, as plain text to paste into an issue on GitHub. It only goes on the clipboard.
-        row {
+        Button {
             let count = Clipboard.put(Report.text(.current(tempKeys: SMC.found, parts: Parts.gauges + Parts.tools)), incognito: false)
-            reportMessage = count == nil ? "COULD NOT COPY REPORT · TRY AGAIN" : "ON THE CLIPBOARD · NOTHING SENT"
+            reportMessage = count == nil ? "Couldn’t copy the report. Try again." : "Report copied to clipboard."
         } label: {
-            Text("COPY REPORT")
+            Label("Copy Report", systemImage: "doc.on.doc")
         }
-        if let reportMessage { caption(Text(reportMessage)).padding(.leading, 8) }
+        .buttonStyle(.bordered)
+        if let reportMessage { Text(reportMessage).font(.caption).foregroundStyle(.secondary) }
     }
 
     @ViewBuilder private var updateSettings: some View {
-        HStack {
-            Text(AppInfo.versionLine)
-            Spacer()
-            Button {
-                if updates.ready == nil { updates.check() } else { updates.install() }
-            } label: {
-                Label(updates.ready == nil ? "Check for Updates" : "Install and Restart",
-                      systemImage: updates.ready == nil ? "arrow.clockwise" : "arrow.down.circle")
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 17, weight: .medium))
+                .frame(width: 32, height: 32)
+                .background(.white.opacity(0.08), in: .rect(cornerRadius: 8))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Software Update").font(.system(size: 14, weight: .semibold))
+                Text("Version " + AppInfo.version).font(.system(size: 12)).foregroundStyle(.secondary)
+                    .help(AppInfo.versionLine)
             }
-            .buttonStyle(.bordered)
+            Spacer(minLength: 4)
+            Button(updates.ready == nil ? "Check for Updates" : "Install and Restart") {
+                if updates.ready == nil { updates.check() } else { updates.install() }
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .buttonStyle(.borderedProminent)
             .disabled(updates.busy)
             .accessibilityLabel(updates.ready == nil ? "Check for updates" : "Install update and restart")
         }
-        .padding(.horizontal, 8).padding(.bottom, 6)
-        row(on: updates.automatic) { updates.setAutomatic(!updates.automatic) } label: {
-            lamp(updates.automatic)
-            Text("AUTOMATIC UPDATES")
+        .padding(.vertical, 8)
+        if let message = updates.message {
+            Text(message).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(nil).padding(.bottom, 7)
         }
-        if let message = updates.message { note(Text(message)) }
+        Divider()
+        switchRow("Automatic Updates", icon: "arrow.down.circle", on: updates.automatic) {
+            updates.setAutomatic(!updates.automatic)
+        }
     }
 
     /// A shortcut for each tool.
@@ -260,6 +285,8 @@ struct SettingsView: View {
                 Text(shortcutLabels[name] ?? name)
                 Spacer()
                 Text(setting == name ? "PRESS KEYS" : Hotkeys.label(name))
+                    .padding(.horizontal, 7).padding(.vertical, 3)
+                    .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.secondary) }
             }
             // macOS refused these keys, so they do nothing; another row here may already have them.
             if Hotkeys.taken.contains(name) { note(Text("SHORTCUT TAKEN"), lamp: false) }
@@ -318,43 +345,42 @@ struct SettingsView: View {
     @ViewBuilder private var system: some View {
         // Only a copy in an Applications folder is opened at login (`LoginItem`).
         let registered = LoginItem.requested(loginStatus)
-        row(on: registered) {
+        switchRow("Start at Login", icon: "power", on: registered) {
             loginStatus = LoginItem.set(!registered)
             loginChangeFailed = LoginItem.requested(loginStatus) == registered
-        } label: {
-            lamp(registered)
-            Text("START AT LOGIN")
         }
         .disabled(!AppInfo.inApplications && !registered)
         if loginChangeFailed { note(Text("MACOS COULD NOT CHANGE THE LOGIN ITEM")) }
         if loginStatus == .requiresApproval {
-            row { LoginItem.openSettings() } label: {
-                Label("Approve in Login Items…", systemImage: "arrow.up.right.square")
-            }
+            Button("Approve in Login Items…") { LoginItem.openSettings() }.buttonStyle(.bordered)
         } else if !AppInfo.inApplications && !registered { note(Text("MOVE TO APPLICATIONS FIRST")) }
-        row(on: effects) {
+        Divider()
+        switchRow("Sound Effects", icon: "speaker.wave.2", on: effects) {
             effects.toggle()
             if effects { Sound.prepare() }
-        } label: {
-            lamp(effects)
-            Text("SOUND EFFECTS")
         }
-        // Dictation and TEXT work as always, unseen and unheard: no strip, no band, no dim, no lines, no sounds.
-        // A problem is still said under the notch.
-        row(on: incognito) { incognito.toggle() } label: {
-            lamp(incognito)
-            Text("INCOGNITO")
-            Spacer()
-            Text("DICTATE · TEXT")
-        }
+        Divider()
+        switchRow("Incognito", icon: "eye.slash", detail: "Dictation and text capture", on: incognito) { incognito.toggle() }
     }
 
-    private func switchRow(_ label: String, on: Bool, change: @escaping () -> Void) -> some View {
+    private func switchRow(_ label: String, icon: String? = nil, detail: String? = nil, on: Bool,
+                           change: @escaping () -> Void) -> some View {
         Toggle(isOn: Binding(get: { on }, set: { next in if next != on { change() } })) {
-            Text(label).frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 9) {
+                if let icon {
+                    Image(systemName: icon).font(.system(size: 13)).frame(width: 18)
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label).font(.system(size: 13, weight: .medium))
+                    if let detail { Text(detail).font(.system(size: 11)).foregroundStyle(.secondary) }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .accessibilityLabel(label)
         .toggleStyle(.switch).controlSize(.small)
-        .padding(.horizontal, 8).padding(.vertical, 7)
+        .padding(.vertical, 7)
     }
 
     private func title(_ text: String) -> some View { heading(text).padding(.leading, 8).padding(.bottom, 6) }
@@ -365,29 +391,34 @@ struct SettingsView: View {
     /// The line between sections.
     private var rule: some View { hairline.padding(.horizontal, 8).padding(.vertical, 10) }
 
-    /// One row that does something when pressed. With `on` it is a switch: white when on, grey when off.
-    private func row(on: Bool? = nil, action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
-        Key(on: on, action: action) {
+    /// A key-binding row keeps the entire displayed shortcut clickable.
+    private func row(action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
+        Key(action: action) {
             HStack(spacing: 9, content: label)
                 .padding(.horizontal, 8).padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    /// The switch for one part of the panel: a square that is solid when the part is shown, its picture if it is a tool, its name.
     private func part(_ name: String, glyph: Bool = false) -> some View {
-        let shown = !switchedOff.contains(name)
-        return row(on: shown) {
+        let label = labels[name] ?? name
+        let enabled = Binding(get: { !switchedOff.contains(name) }, set: { next in
             var off = switchedOff
-            if off.remove(name) == nil { off.insert(name) }
+            if next { off.remove(name) } else { off.insert(name) }
             withAnimation(spring) { offNames = off.sorted().joined(separator: ",") }
-            if name == "DICT", off.contains(name) { dictation.switchedOff() }
+            if name == "DICT", !next { dictation.switchedOff() }
             if Hotkeys.tools.contains(name) { Hotkeys.apply() }
-        } label: {
-            lamp(shown)
-            if glyph { Glyph(name: name) }
-            Text(labels[name] ?? name)
+        })
+        return Toggle(isOn: enabled) {
+            HStack(spacing: 6) {
+                if glyph { Glyph(name: name).accessibilityHidden(true) }
+                Text(label).font(mono(11))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .accessibilityLabel(label)
+        .toggleStyle(.switch).controlSize(.mini)
+        .padding(.horizontal, 8).padding(.vertical, 5)
     }
 
     /// The switches for a group of parts, two to a row.
