@@ -25,6 +25,7 @@ struct PracticeSurface: NSViewRepresentable {
         private var mouseDown = false
         private var ownsMouseUp = false
         private var consumeMomentum = false
+        private var completedUpwardSwipe = false
         private var travel = CGPoint.zero
         private var squeeze: CGFloat = 0
         private var target: Place?
@@ -72,6 +73,7 @@ struct PracticeSurface: NSViewRepresentable {
             lastMouse = nil
             contacts = []
             consumeMomentum = false
+            completedUpwardSwipe = false
         }
 
         override func updateTrackingAreas() {
@@ -96,7 +98,8 @@ struct PracticeSurface: NSViewRepresentable {
         private func inside(_ point: CGPoint) -> Bool { bounds.contains(point) && visibleRect.contains(point) }
 
         private func cancelPractice() {
-            guard armed || input != nil else { return }
+            guard armed || input != nil || completedUpwardSwipe else { return }
+            completedUpwardSwipe = false
             armed = false
             input = nil
             mouseDown = false
@@ -166,6 +169,7 @@ struct PracticeSurface: NSViewRepresentable {
                 return false
             case .scrollWheel:
                 if !event.momentumPhase.isEmpty {
+                    completedUpwardSwipe = false
                     let claimed = consumeMomentum
                     if !event.momentumPhase.intersection([.ended, .cancelled]).isEmpty { consumeMomentum = false }
                     return claimed
@@ -174,11 +178,17 @@ struct PracticeSurface: NSViewRepresentable {
                 if event.phase.contains(.mayBegin) ||
                     (event.phase.isEmpty && (event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0)) {
                     consumeMomentum = false
+                    completedUpwardSwipe = false
                 }
                 if event.phase.contains(.began) {
+                    completedUpwardSwipe = false
                     consumeMomentum = false
                     if input != nil, !armed { end(cancelled: true) }
                     if event.hasPreciseScrollingDeltas { consumeMomentum = begin(.swipe, event) }
+                }
+                if completedUpwardSwipe {
+                    if !event.phase.intersection([.ended, .cancelled]).isEmpty { completedUpwardSwipe = false }
+                    return true
                 }
                 guard input == .swipe else { return false }
                 if event.phase.contains(.cancelled) { end(cancelled: true); return true }
@@ -188,6 +198,10 @@ struct PracticeSurface: NSViewRepresentable {
                 let dx = cgEvent.map { CGFloat($0.getDoubleValueField(.scrollWheelEventPointDeltaAxis2)) } ?? event.scrollingDeltaX
                 let dy = cgEvent.map { CGFloat($0.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)) } ?? event.scrollingDeltaY
                 advance(dx: dx * sign, dy: dy * sign, time: event.timestamp)
+                if target == .full {
+                    completedUpwardSwipe = true
+                    end(cancelled: false)
+                }
             case .magnify:
                 if event.phase.contains(.began) {
                     if input != nil, !armed { end(cancelled: true) }

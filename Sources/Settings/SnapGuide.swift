@@ -148,7 +148,7 @@ struct SnapGuide: View {
                 }
                 try await Task.sleep(for: .milliseconds(650))
                 if target == .full {
-                    message = "Pause, then continue up"
+                    message = "Keep pushing up to enter full screen"
                     try await Task.sleep(for: .milliseconds(330))
                     withAnimation(motion) { fingers = contacts(0.32, gap: 0.12); candidate = .full }
                     try await Task.sleep(for: .milliseconds(550))
@@ -194,7 +194,7 @@ extension Place {
         case .lowLeft: "Swipe down and left, then lift."
         case .lowRight: "Swipe down and right, then lift."
         case .fill: "Swipe up, then lift."
-        case .full: "Swipe up to Fill, keep pushing up until the outline turns green, then lift."
+        case .full: "Swipe up to Fill. Keep pushing up with the same fingers to enter full screen when the outline turns green."
         case .minimize: "Swipe down, then lift."
         case .close: "Pinch two fingers inward, then lift."
         }

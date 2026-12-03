@@ -2,7 +2,8 @@ import AppKit
 
 /// Moves windows with the trackpad. Put the pointer on a window's title bar and swipe with two fingers:
 /// left or right for that half of the screen, up to fill it, down to minimise, diagonally for a quarter.
-/// While the fingers are down a dashed outline follows the chosen destination. Lifting commits the placement.
+/// A dashed outline follows the gesture. The second upward push enters full screen immediately.
+/// Lifting commits ordinary desktop placements.
 /// Continuing upward past "fill" asks for the Mac's own full screen, and pinching the fingers
 /// together on a title bar closes the window.
 enum Swipe {
@@ -161,9 +162,15 @@ enum Swipe {
             guard !pinching, holding == nil else { return event }
             return begin(.scroll, event)
         }
+        if active, window == nil, glide != EventCodes.glideNone {
+            // Some drivers start momentum without a separate physical end. The completed push owns the tail.
+            active = false
+            momentum.captured = glide != EventCodes.glideEnd
+            return nil
+        }
         if active, glide == EventCodes.glideNone, phase == EventCodes.scrollChanged {
             last = CACurrentMediaTime()
-            move(event)
+            if window != nil { move(event) }
             return nil
         }
         if active, phase == EventCodes.scrollEnded || phase == EventCodes.scrollCancelled {
@@ -266,7 +273,7 @@ enum Swipe {
     private static func watchStale(_ current: Int) {
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.0) {
             onTap {
-                guard session == current, active || pinching else { return }
+                guard session == current, window != nil, active || pinching else { return }
                 let idle = CACurrentMediaTime() - (pinching ? pinched : last)
                 if idle >= 2.5 { reset() } else { watchStale(current) }
             }
@@ -311,7 +318,12 @@ enum Swipe {
         if now != pick {
             pick = now
             Knock.knock(twice: now?.whole == true)
-            preview(now)
+            if now == .full {
+                // A deliberate second push is the full-screen command. Retire this target now so
+                // additional deltas, a stationary hold and the eventual lift cannot issue another command.
+                shown = true
+                finish(.full)
+            } else { preview(now) }
         } else if !shown, hypot(travel.x, travel.y) >= SwipeMath.previewReach {
             preview(nil)
         }

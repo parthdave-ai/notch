@@ -28,11 +28,16 @@ import Testing
         return view.handle(event, as: type)
     }
 
-    func scroll(_ phase: CGScrollPhase? = nil, momentum: CGMomentumScrollPhase = .none) -> Bool {
+    func scroll(_ phase: CGScrollPhase? = nil, momentum: CGMomentumScrollPhase = .none, upward: Int32? = nil, at time: Double? = nil) -> Bool {
         let point = view.convert(CGPoint(x: 50, y: 19), to: nil)
         let reference = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [], timestamp: 1,
                                            windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
         let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 10, wheel2: 0, wheel3: 0)!
+        if let distance = upward {
+            let sign = NSEvent(cgEvent: cg)!.isDirectionInvertedFromDevice ? -1.0 : 1.0
+            cg.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: sign * Double(distance))
+        }
+        if let time { cg.timestamp = UInt64(time * 1_000_000_000) }
         cg.location = reference.cgEvent!.location
         cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
         cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase?.rawValue ?? 0))
@@ -108,4 +113,20 @@ import Testing
     // The practice gesture lost its final momentum event. A new physical wheel movement takes ownership.
     #expect(!session.scroll())
     #expect(!session.scroll(momentum: .begin))
+}
+
+@Test @MainActor func secondUpwardPushEntersFullScreenOnceBeforeLift() {
+    let session = PracticeSession()
+    #expect(session.scroll(.began, upward: 36, at: 1))
+    #expect(session.preview == .fill && session.placements.isEmpty)
+    for n in 1...8 { #expect(session.scroll(.changed, upward: 8, at: 1 + 0.025 * Double(n))) }
+    #expect(session.placements == [.full])
+    #expect(session.scroll(.changed, upward: -25, at: 5))
+    #expect(session.scroll(.ended, upward: 0, at: 6))
+    #expect(session.scroll(momentum: .begin))
+    #expect(session.scroll(momentum: .end))
+    #expect(session.placements == [.full])
+    #expect(session.scroll(.began, upward: 36, at: 7))
+    #expect(session.scroll(.ended, upward: 0, at: 7.05))
+    #expect(session.placements == [.full, .fill])
 }
