@@ -262,6 +262,14 @@ struct CheckFailure: Error, CustomStringConvertible {
                   rect.maxY >= bounds.maxY - 32 else { throw CheckFailure("Quit must be visible at the foot of the Settings sidebar") }
             return (button, rect)
         }
+        func frame(_ label: String, role: String? = nil) throws -> CGRect {
+            guard let rect = elements(in: window).first(where: {
+                labels($0).contains(label) && (role == nil || $0.string(kAXRoleAttribute) == role)
+            })?.frame, !rect.isEmpty else { throw CheckFailure("Cannot measure " + label) }
+            return rect
+        }
+        guard let initialWindow = window.frame else { throw CheckFailure("Cannot measure Settings") }
+        let navigation = try frame("Notch", role: kAXButtonRole)
         let (_, initialQuit) = try visibleQuit()
         let pages = [("Speech", "Paste into active field"), ("Recording", "FRAMES / SEC"),
                      ("Window Snapping", "Practice desktop"), ("Hyper Key", "HOLD CAPS LOCK"),
@@ -281,6 +289,13 @@ struct CheckFailure: Error, CustomStringConvertible {
             guard visible.contains(control) else {
                 throw CheckFailure("\(page) did not show \(control). Visible labels: " + visible.filter { !$0.isEmpty }.joined(separator: ", "))
             }
+            let illustration = page == "Hyper Key" ? "MacBook keyboard preview" : "MacBook notch preview"
+            guard visible.contains(illustration) else { throw CheckFailure("Missing illustration on " + page) }
+            // The accessibility bounds of the drawings include different child elements.
+            // Measure the reserved area from the window to the first button below the divider.
+            let pageNavigation = try frame("Notch", role: kAXButtonRole)
+            try check(window.frame == initialWindow && pageNavigation == navigation,
+                      "The preview section and sidebar keep the same height and position on " + page)
             let (_, currentQuit) = try visibleQuit()
             try check(initialQuit == currentQuit, "Quit stays visible in the same place on " + page)
             passed.append("Settings opens " + page + " and exposes " + control)

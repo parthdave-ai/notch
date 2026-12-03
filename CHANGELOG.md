@@ -3,6 +3,13 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.32 - 2026-12-03
+
+### Fixed
+
+- Switching between Settings pages keeps the preview, sidebar and page controls in place, including when the keyboard illustration appears.
+- Settings → System shows a labeled Check for Updates button beside the installed version. After a signed download it changes to Install and Restart.
+
 ## 0.10.31 - 2026-12-03
 
 ### Changed

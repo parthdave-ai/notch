@@ -7,7 +7,6 @@ struct SettingsPreview: View {
 
     private static let scale: CGFloat = 0.72
     private static let menuHeight: CGFloat = 23
-    private static let displayHeight: CGFloat = 128
     private static let wallpaper = NSImage(named: "PreviewCoast")
     private static let samples: [(part: String, label: String, value: Double, unit: String, fill: Double, decimals: Int)] = [
         ("MEM", "MEM", 63, "%", 0.63, 0),
@@ -38,7 +37,6 @@ struct SettingsPreview: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
         }
-        .frame(height: Self.displayHeight)
         .background(unlit)
         .clipShape(glass)
         .padding(EdgeInsets(top: 6, leading: 6, bottom: 0, trailing: 6))

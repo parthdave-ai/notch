@@ -16,7 +16,6 @@ struct KeyboardPreview: View {
             pen.scaleBy(x: scale, y: scale)
             drawDeck(in: pen)
         }
-        .frame(height: 166)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("MacBook keyboard preview")
         .accessibilityValue(active ? "Hyper Key active. Caps Lock, Control, Option, Shift and Command are lit." :

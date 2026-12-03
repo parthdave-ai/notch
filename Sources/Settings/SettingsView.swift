@@ -62,6 +62,7 @@ struct SettingsView: View {
                     SettingsPreview(switchedOff: switchedOff)
                 }
             }
+            .frame(height: 166)
             .padding(.horizontal, 14).padding(.top, 4)
             hairline
             pages
@@ -229,13 +230,20 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var updateSettings: some View {
-        row { if updates.ready == nil { updates.check() } else { updates.install() } } label: {
-            Text(updates.ready == nil ? "CHECK FOR UPDATES" : "INSTALL AND RESTART")
-            Spacer()
+        HStack {
             Text(AppInfo.versionLine)
+            Spacer()
+            Button {
+                if updates.ready == nil { updates.check() } else { updates.install() }
+            } label: {
+                Label(updates.ready == nil ? "Check for Updates" : "Install and Restart",
+                      systemImage: updates.ready == nil ? "arrow.clockwise" : "arrow.down.circle")
+            }
+            .buttonStyle(.bordered)
+            .disabled(updates.busy)
+            .accessibilityLabel(updates.ready == nil ? "Check for updates" : "Install update and restart")
         }
-        .disabled(updates.busy)
-        .accessibilityLabel(updates.ready == nil ? "Check for updates" : "Install update and restart")
+        .padding(.horizontal, 8).padding(.bottom, 6)
         row(on: updates.automatic) { updates.setAutomatic(!updates.automatic) } label: {
             lamp(updates.automatic)
             Text("AUTOMATIC UPDATES")
