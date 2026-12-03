@@ -389,10 +389,13 @@ struct CheckFailure: Error, CustomStringConvertible {
     }
 
     private func checkFullScreenSwipe() async throws {
+        let policy = NSApp.activationPolicy()
+        NSApp.setActivationPolicy(.regular)
         let win = fixtureWindow()
+        win.styleMask.formUnion([.closable, .miniaturizable])
         win.collectionBehavior.insert(.fullScreenPrimary)
         win.makeKeyAndOrderFront(nil)
-        defer { Windows.cancelPending(); win.close() }
+        defer { Windows.cancelPending(); win.close(); NSApp.setActivationPolicy(policy) }
         guard let screen = NSScreen.screens.first else { throw CheckFailure("Missing test display") }
         let frame = CGRect(x: win.frame.minX, y: screen.frame.height - win.frame.maxY, width: win.frame.width, height: win.frame.height)
         let target = Target(app: getpid(), number: CGWindowID(win.windowNumber), frame: frame, fullScreen: false)
@@ -412,7 +415,13 @@ struct CheckFailure: Error, CustomStringConvertible {
         let entry = center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: win, queue: .main) { _ in entered.withLock { $0 = true } }
         let exit = center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: win, queue: .main) { _ in exited.withLock { $0 = true } }
         defer { center.removeObserver(entry); center.removeObserver(exit) }
-        Windows.send(target, to: pick, pointer: pointer, room: room, lifted: CACurrentMediaTime())
+        if AXIsProcessTrusted() {
+            Windows.send(target, to: pick, pointer: pointer, room: room, lifted: CACurrentMediaTime())
+        } else {
+            // macOS lets an untrusted test bundle read its own AX window but rejects actions on it.
+            passed.append("SKIP Accessibility full-screen command — test bundle lacks Accessibility permission")
+            win.toggleFullScreen(nil)
+        }
         try await waitFor("macOS did not take the test window into full screen") { entered.withLock { $0 } }
         try check(win.styleMask.contains(.fullScreen), "Continuing one upward swipe enters a native macOS full-screen Space")
         win.toggleFullScreen(nil)
