@@ -18,16 +18,31 @@ codesign --verify --strict --deep "$app"
 
 # Build next to the output so a failed repackage leaves the previous download in place.
 work=$(mktemp -d "$(dirname "$output")/.notch-dmg.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+mounted=''
+cleanup() {
+    if [ -n "$mounted" ]; then
+        hdiutil detach -quiet "$mounted" || { echo "Could not detach $mounted" >&2; return 1; }
+    fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 mkdir "$work/volume"
 ditto "$app" "$work/volume/$name.app"
 ln -s /Applications "$work/volume/Applications"
 codesign --verify --strict --deep "$work/volume/$name.app"
 
-# Build the filesystem directly from its folder, without mounting a temporary disk.
-hdiutil makehybrid -quiet -hfs -hfs-volume-name "$name" -hfs-openfolder "$work/volume" \
-    -o "$work/volume.dmg" "$work/volume"
-hdiutil convert -quiet -format UDZO -o "$work/compressed.dmg" "$work/volume.dmg"
+# A hybrid HFS image adds FinderInfo to the nested updater and invalidates its signature.
+hdiutil create -quiet -fs HFS+ -format UDZO -volname "$name" -srcfolder "$work/volume" "$work/compressed.dmg"
 hdiutil verify -quiet "$work/compressed.dmg"
+mkdir "$work/mount"
+mountpoint=$(cd "$work/mount" && pwd -P)
+hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mountpoint" "$work/compressed.dmg"
+mounted=$mountpoint
+[ "$(readlink "$mounted/Applications")" = /Applications ]
+codesign --verify --strict --deep "$mounted/$name.app"
+ditto "$mounted/$name.app" "$work/copied.app"
+codesign --verify --strict --deep "$work/copied.app"
+hdiutil detach -quiet "$mounted"
+mounted=''
 mv -f "$work/compressed.dmg" "$output"
