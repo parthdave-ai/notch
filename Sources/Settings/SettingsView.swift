@@ -344,7 +344,7 @@ struct SettingsView: View {
         }
         if hear { note(Text("NOT WHILE HEARING THE MAC")) }
         switchRow("Remove background noise", on: clean) { clean.toggle() }
-            .help("Apple’s voice processing reduces noise and echo. Turn it off for faster microphone startup.")
+            .help("When the Mac is muted, Dictate isolates your voice on the microphone input. When the speakers are audible, it also enables echo cancellation.")
         switchRow("Include the Mac’s audio", on: hear) {
             hear.toggle()
             dictation.setHearing(hear)

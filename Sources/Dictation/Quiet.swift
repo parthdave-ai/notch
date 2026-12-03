@@ -10,28 +10,32 @@ enum Quiet {
     private static var silenced = false   // this session owns at least one of the saved mutes
     private static var mute = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyMute, mScope: kAudioDevicePropertyScopeOutput, mElement: kAudioObjectPropertyElementMain)
 
-    static func begin() {
-        guard UserDefaults.standard.bool(forKey: Prefs.hush) else { return }
+    @discardableResult static func begin() -> Bool {
+        guard UserDefaults.standard.bool(forKey: Prefs.hush) else { return false }
         var device = AudioDeviceID(0), muted: UInt32 = 0, size = UInt32(MemoryLayout<UInt32>.size)   // a device's number and its mute are both 32 bits
         var which = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultOutputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &which, 0, nil, &size, &device) == noErr,
-              AudioObjectGetPropertyData(device, &mute, 0, nil, &size, &muted) == noErr else { return }
+              AudioObjectGetPropertyData(device, &mute, 0, nil, &size, &muted) == noErr else { return false }
         // The note is written before the sound goes off, so a crash at any moment after this is put right at the next launch.
         // It holds the output's UID: the name macOS keeps for it across restarts, unlike its number.
         var uid: Unmanaged<CFString>?, uidSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         var name = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceUID, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        guard AudioObjectGetPropertyData(device, &name, 0, nil, &uidSize, &uid) == noErr, let uid else { return }
+        guard AudioObjectGetPropertyData(device, &name, 0, nil, &uidSize, &uid) == noErr, let uid else { return false }
         let output = uid.takeRetainedValue() as String, pending = savedOutputs(in: .standard)
         if muted != 0 {
             // Preserve an existing user mute. A saved mute belongs to Notch, including on a
             // reconnected device. Restore all such outputs together when the session ends.
             if pending.contains(output) { silenced = true }
-            return
+            return true
         }
         save(pending.contains(output) ? pending : pending + [output], in: .standard)
         muted = 1
-        if AudioObjectSetPropertyData(device, &mute, 0, nil, size, &muted) == noErr { silenced = true }
-        else { save(pending, in: .standard) }
+        if AudioObjectSetPropertyData(device, &mute, 0, nil, size, &muted) == noErr {
+            silenced = true
+            return true
+        }
+        save(pending, in: .standard)
+        return false
     }
 
     static func end() {

@@ -46,10 +46,14 @@ struct Word {
     @ObservationIgnored private let audio = DispatchQueue(label: "notch.dictation", qos: .userInteractive)   // starting and stopping the microphone block, so they happen here, in order
     @ObservationIgnored private var preparingStart: Task<Void, Never>?
     @ObservationIgnored private var openingEngine: OSAllocatedUnfairLock<Bool>?  // canceled by Stop during voice processing setup
+    @ObservationIgnored private let isolatedMicrophone = IsolatedMicrophone()
+    @ObservationIgnored private var usingIsolation = false
+    @ObservationIgnored private var isolationFailed = false
+    @ObservationIgnored private var routeChangedWhileOpening = false
     @ObservationIgnored private var sharedMicrophone = true
     @ObservationIgnored private var preparingInput: Task<Void, Never>?
     @ObservationIgnored private let microphoneInUse: @Sendable () -> Bool
-    @ObservationIgnored private let muteOutput: @MainActor @Sendable (Bool) -> Void
+    @ObservationIgnored private let muteOutput: @MainActor @Sendable (Bool) -> Bool
     typealias CloseMicrophone = @Sendable () -> Void
     // Open and close run in order on the audio queue. Only a successful open owns a tap.
     @ObservationIgnored private nonisolated let activeInput = OSAllocatedUnfairLock<CloseMicrophone?>(initialState: nil)
@@ -64,7 +68,11 @@ struct Word {
     nonisolated init(microphonePermission: @escaping @MainActor @Sendable () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) },
                      requestMicrophone: @escaping @MainActor @Sendable () async -> Bool = { await AVCaptureDevice.requestAccess(for: .audio) },
                      microphoneInUse: @escaping @Sendable () -> Bool = { RecordingMicrophone.current().mayBeInUse },
-                     muteOutput: @escaping @MainActor @Sendable (Bool) -> Void = { if $0 { Quiet.begin() } else { Quiet.end() } },
+                     muteOutput: @escaping @MainActor @Sendable (Bool) -> Bool = {
+                         if $0 { return Quiet.begin() }
+                         Quiet.end()
+                         return false
+                     },
                      openMicrophone: @escaping @Sendable (AVAudioEngine, MicrophoneSession, Loudness, Int) throws -> CloseMicrophone = { try Dictation.open($0, into: $1, loudness: $2, patience: $3) }) {
         self.microphoneInUse = microphoneInUse
         self.muteOutput = muteOutput
@@ -79,20 +87,19 @@ struct Word {
     /// Discover input devices and prepare the selected speech model off the first keypress.
     func prepare() {
         let warmInput = !Prefs.isSwitchedOff("DICT")
-        let cleanInput = warmInput && UserDefaults.standard.bool(forKey: Prefs.clean)
         Task.detached(priority: .utility) {
             LocalDictation.recover()
-            // Pay the one-time device discovery cost off the first keypress. Recheck actual
-            // ownership at each start so a call that began since launch is always respected.
             if warmInput { _ = RecordingMicrophone.current() }
-            if cleanInput {
-                // Look up the component without instantiating audio I/O or changing the playback route.
-                var description = AudioComponentDescription(componentType: kAudioUnitType_Output, componentSubType: kAudioUnitSubType_VoiceProcessingIO,
-                                                            componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
-                _ = AudioComponentFindNext(nil, &description)
-            }
         }
+        prepareIsolation()
         prepareNextAppleSession()
+    }
+
+    private func prepareIsolation() {
+        let prefs = UserDefaults.standard
+        guard !shuttingDown, !Prefs.isSwitchedOff("DICT"), prefs.bool(forKey: Prefs.clean),
+              prefs.bool(forKey: Prefs.hush), !prefs.bool(forKey: Prefs.hear) else { return }
+        audio.async { [isolatedMicrophone] in isolatedMicrophone.prepare() }
     }
 
     func prepareNextAppleSession() {
@@ -153,7 +160,7 @@ struct Word {
         guard !shuttingDown else { return }
         guard !Prefs.isSwitchedOff("DICT") else { return }   // switched off in Settings: its shortcut does nothing either
         let selection = selected
-        if selection == .apple, !Hardware.canDictate { return say("THIS MAC CANNOT USE APPLE SPEECH") }
+        if selection == .apple, ready == nil, !Hardware.canDictate { return say("THIS MAC CANNOT USE APPLE SPEECH") }
         if case .local(let model) = selection, let issue = model.provider.dictationSetupIssue { return say(issue) }
         switch microphonePermission() {
         case .authorized: break
@@ -199,6 +206,7 @@ struct Word {
         settled = ""; guess = ""; settledWords = []; words = []
         fade?.cancel(); copied = nil; done = false; pasted = false
         started = Date()
+        isolationFailed = false
         recovery = MicrophoneRecovery()
         prepareInput(into: recognizer, initial: true)
     }
@@ -212,12 +220,39 @@ struct Word {
             let shared = await Task.detached(priority: .userInitiated, operation: microphoneInUse).value
             guard !Task.isCancelled, sessionID == generation, self.recognizer === recognizer else { return }
             preparingInput = nil
-            applyMuting(sharedInput: shared)
+            let muted = applyMuting(sharedInput: shared)
             let clean = !shared && (NSApp.delegate as? AppDelegate)?.tools.isRecording != true && UserDefaults.standard.bool(forKey: Prefs.clean)
             let engine = fresh()
             let canceled = OSAllocatedUnfairLock(initialState: false)
             openingEngine = canceled
-            audio.async { [loudness, openMicrophone] in
+            let isolate = clean && muted && !isolationFailed
+            audio.async { [isolatedMicrophone, loudness, openMicrophone] in
+                guard !canceled.withLock({ $0 }) else { return }
+                if isolate {
+                    do {
+                        let close = try isolatedMicrophone.open(shouldStart: { !canceled.withLock { $0 } }, receive: { sound in
+                            Self.receive(sound, into: recognizer, loudness: loudness)
+                        }, routeChanged: {
+                            Task { @MainActor in
+                                guard self.engine === engine else { return }
+                                if self.openingEngine != nil { self.routeChangedWhileOpening = true }
+                                else { self.changed(engine, silent: true) }
+                            }
+                        }, failed: { error in
+                            Log.failed(.dictation, "the microphone voice-isolation filter stopped", error: error)
+                            Task { @MainActor in
+                                guard self.engine === engine else { return }
+                                self.isolationFailed = true
+                                self.changed(engine, silent: true)
+                            }
+                        })
+                        self.activeInput.withLock { $0 = close }
+                        Task { @MainActor in self.inputOpened(engine, generation: generation, initial: initial, isolated: true) }
+                        return
+                    } catch is CancellationError { return } catch {
+                        Log.failed(.dictation, "the input-only microphone could not start, using duplex voice processing", error: error)
+                    }
+                }
                 guard !canceled.withLock({ $0 }) else { return }
                 if clean, Dictation.clean(engine) {
                     Task { @MainActor in if self.engine === engine { self.cleaned = CACurrentMediaTime() } }
@@ -226,7 +261,7 @@ struct Word {
                 do {
                     let close = try openMicrophone(engine, recognizer, loudness, initial ? 0 : 20)
                     self.activeInput.withLock { $0 = close }
-                    Task { @MainActor in self.inputOpened(engine, generation: generation, initial: initial) }
+                    Task { @MainActor in self.inputOpened(engine, generation: generation, initial: initial, isolated: false) }
                 } catch {
                     Log.failed(.dictation, "the microphone would not start", error: error)
                     Task { @MainActor in self.fail(engine, in: recognizer) }
@@ -235,14 +270,16 @@ struct Word {
         }
     }
 
-    private func inputOpened(_ engine: AVAudioEngine, generation: UUID, initial: Bool) {
+    private func inputOpened(_ engine: AVAudioEngine, generation: UUID, initial: Bool, isolated: Bool) {
         guard sessionID == generation, started != nil, self.engine === engine else { return }
         openingEngine = nil
+        usingIsolation = isolated
         recovery.opened(at: CACurrentMediaTime())
         watch(engine)
         // A headset can change the default output as the microphone opens. Keep the old output
         // quiet while applying the same decision to the new route.
         let muted = applyMuting(sharedInput: sharedMicrophone)
+        if isolated, isolationFailed || !muted || routeChangedWhileOpening { return changed(engine, silent: true) }
         if initial, !muted, !incognito { Sound.listen.play() }
         if UserDefaults.standard.bool(forKey: Prefs.hear) { startMacSound() }
     }
@@ -252,23 +289,29 @@ struct Word {
         let muted = started != nil && UserDefaults.standard.bool(forKey: Prefs.hush)
             && !UserDefaults.standard.bool(forKey: Prefs.hear)
             && (NSApp.delegate as? AppDelegate)?.tools.isRecording != true && !sharedInput
-        muteOutput(muted)
-        return muted
+        return muteOutput(muted)
     }
 
     /// A preference change or a finished recording can change playback while dictation is active.
     func updateMuting() {
         guard started != nil else { return }
         if preparingInput != nil { applyMuting(sharedInput: true) }
-        else { applyMuting(sharedInput: microphoneInUse()) }
+        else {
+            let shared = microphoneInUse()
+            let muted = applyMuting(sharedInput: shared)
+            if usingIsolation, !muted, !shared, (NSApp.delegate as? AppDelegate)?.tools.isRecording != true, let engine {
+                changed(engine, silent: true)
+            }
+        }
     }
 
     /// Settings can change while the microphone is still starting or while it is already sending buffers.
     func setHearing(_ enabled: Bool) {
         guard enabled else { MacSound.stop(); updateMuting(); return }
-        muteOutput(false)
+        _ = muteOutput(false)
         MacSound.ask()
-        if started != nil, engine?.isRunning == true { startMacSound() }
+        if usingIsolation, let engine { changed(engine, silent: true) }
+        else if started != nil, engine?.isRunning == true { startMacSound() }
     }
 
     private func startMacSound() {
@@ -345,6 +388,8 @@ struct Word {
     }
 
     private func relinquishEngine() {
+        usingIsolation = false
+        routeChangedWhileOpening = false
         openingEngine?.withLock { $0 = true }
         openingEngine = nil
         preparingInput?.cancel()
@@ -433,12 +478,7 @@ struct Word {
         microphone.removeTap(onBus: 0)
         guard format.sampleRate.isFinite, format.sampleRate > 0, format.channelCount > 0 else { throw CocoaError(.featureUnsupported) }   // 0 when there is no microphone to listen on
         let size = AVAudioFrameCount(format.sampleRate / 10)   // a tenth of a second at a time, the shortest the system offers
-        let listen: AVAudioNodeTapBlock = { sound, _ in
-            let sound = SpeechBuffers.firstChannel(of: sound)
-            MacSound.mix(into: sound)   // only adds a signal while the system-audio tap is open
-            loudness.take(sound)
-            recognizer.hear(sound)
-        }
+        let listen: AVAudioNodeTapBlock = { sound, _ in receive(SpeechBuffers.firstChannel(of: sound), into: recognizer, loudness: loudness) }
         if #available(macOS 27, *) {
             // macOS 27 retired the plain `installTap` for this one, which reports a problem instead of crashing on one.
             // (Swift has no tidier spelling for it yet: the underscores and the empty `error` are how it arrives.)
@@ -460,6 +500,12 @@ struct Word {
         return close
     }
 
+    private nonisolated static func receive(_ sound: AVAudioPCMBuffer, into recognizer: MicrophoneSession, loudness: Loudness) {
+        MacSound.mix(into: sound)
+        loudness.take(sound)
+        recognizer.hear(sound)
+    }
+
     /// The microphone would not start.
     private func fail(_ engine: AVAudioEngine, in recognizer: MicrophoneSession) {
         guard self.engine === engine, self.recognizer === recognizer else { return }
@@ -474,7 +520,7 @@ struct Word {
     private func stop(interrupted: String? = nil, allowPaste: Bool = true) {
         guard let recognizer else {
             started = nil
-            muteOutput(false)
+            _ = muteOutput(false)
             return
         }
         let generation = sessionID
@@ -494,9 +540,10 @@ struct Word {
             MacSound.stop()   // the Mac's sound too, if it was being heard
             Task { @MainActor in
                 if self.started == nil {
-                    self.muteOutput(false)
+                    _ = self.muteOutput(false)
                     if self.sessionID == generation, !self.incognito { Sound.heard.play() }
                 }
+                self.prepareIsolation()
                 defer {
                     if self.sessionID == generation {
                         if self.restartRequested {
@@ -567,7 +614,7 @@ struct Word {
         started = nil
         relinquishEngine()
         audio.sync { closeInput() }
-        muteOutput(false)
+        _ = muteOutput(false)
         cancel(recognizer)
         cancel(finishingSession)
         recognizer = nil

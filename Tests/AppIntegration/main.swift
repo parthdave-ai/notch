@@ -49,6 +49,7 @@ struct CheckFailure: Error, CustomStringConvertible {
 
     /// Run the production feature controllers without starting the app, installing event taps or opening devices.
     func runHeadless() async throws {
+        try checkNoiseRemoval()
         let capture = SCStreamConfiguration()
         for missing in [CGFloat.zero, .nan] {
             try Region.setResolution(capture, points: CGSize(width: 321, height: 123), filterScale: missing, backingScale: 2)
@@ -141,6 +142,34 @@ struct CheckFailure: Error, CustomStringConvertible {
     func printResults() { for name in passed { print("PASS " + name) } }
 
     /// Exercise the installed Apple recognizer with known speech, without opening an audio input.
+    private func checkNoiseRemoval() throws {
+        let filter = try DictationVoiceIsolation()
+        let frames = DictationVoiceIsolation.framesPerBuffer, format = DictationVoiceIsolation.format
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
+        buffer.frameLength = frames
+        var inputPower = 0.0, cleanedPower = 0.0, state: UInt32 = 777
+        for piece in 0..<60 {
+            for i in 0..<Int(frames) {
+                state = 1_664_525 &* state &+ 1_013_904_223
+                buffer.floatChannelData![0][i] = Float(Double(state) / Double(UInt32.max) * 2 - 1) * 0.12
+            }
+            let result = try filter.process(buffer)
+            if piece >= 25 {
+                for i in 0..<Int(frames) {
+                    let before = Double(buffer.floatChannelData![0][i]), after = Double(result.floatChannelData![0][i])
+                    inputPower += before * before
+                    cleanedPower += after * after
+                }
+            }
+        }
+        try check(cleanedPower < inputPower / 10, "Input-only voice isolation attenuates generated noise by at least 10 dB")
+        var tail = 0
+        try filter.finish { tail += Int($0.frameLength) }
+        try check(tail > 0, "Stopping flushes the voice filter’s delayed audio")
+        try filter.finish { _ in tail = -1 }
+        try check(tail > 0, "Cleanup does not deliver the voice filter’s tail twice")
+    }
+
     private func checkSpeech() async throws {
         guard let (locale, format) = await Recognizer.setup(fetch: false),
               locale.language.languageCode == "en" else {
@@ -149,7 +178,8 @@ struct CheckFailure: Error, CustomStringConvertible {
         }
         let prepared = Recognizer.Prepared(locale: locale, format: format)
         await prepared.loading.value
-        let audio = try AVAudioFile(forReading: workspace.appending(path: "speech.aiff"))
+        let audio = try AVAudioFile(forReading: workspace.appending(path: "voice-isolation.wav"), commonFormat: .pcmFormatFloat32, interleaved: false)
+        let filter = try DictationVoiceIsolation()
         let dictation = Dictation()
         let session = MicrophoneSession(update: { dictation.take($0, final: $1) },
                                         failed: { _ in }, retiredFailed: { _ in })
@@ -158,13 +188,14 @@ struct CheckFailure: Error, CustomStringConvertible {
         }
         do {
             while audio.framePosition < audio.length {
-                let frames = AVAudioFrameCount(audio.processingFormat.sampleRate / 10)
+                let frames = DictationVoiceIsolation.framesPerBuffer
                 guard let buffer = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: frames)
                 else { throw CheckFailure("Could not allocate a speech fixture buffer") }
                 try audio.read(into: buffer)
-                session.hear(buffer)
-                try await Task.sleep(for: .milliseconds(100))
+                session.hear(try filter.process(buffer))
+                try await Task.sleep(for: .milliseconds(20))
             }
+            try filter.finish { session.hear($0) }
             try await session.finish()
         } catch {
             await session.cancel().value
@@ -172,7 +203,7 @@ struct CheckFailure: Error, CustomStringConvertible {
         }
         let words = dictation.words.map { $0.text.lowercased().trimmingCharacters(in: .punctuationCharacters) }
         try check(words.contains("purple") && words.contains("garden") && words.contains("morning"),
-                  "Apple dictation recognizes the beginning and end of the generated speech")
+                  "Apple dictation recognizes the opening and closing words of voice-isolated generated speech")
     }
 
     private func checkFocus() async throws {
@@ -504,6 +535,7 @@ struct CheckFailure: Error, CustomStringConvertible {
                 return shared
             }, muteOutput: { muted in
                 events.withLock { $0.append(muted ? "mute" : "audible") }
+                return muted
             }, openMicrophone: { _, _, _, _ in
                 events.withLock { $0.append("open") }
                 throw CheckFailure("Simulated input unavailable")
@@ -534,6 +566,7 @@ struct CheckFailure: Error, CustomStringConvertible {
         let events = OSAllocatedUnfairLock(initialState: [String]())
         let successful = Dictation(microphonePermission: { .authorized }, microphoneInUse: { false }, muteOutput: { muted in
             events.withLock { $0.append(muted ? "mute" : "audible") }
+            return muted
         }, openMicrophone: { engine, _, _, _ in
             events.withLock { $0.append("open") }
             NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: engine)

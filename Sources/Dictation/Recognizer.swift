@@ -64,7 +64,8 @@ final class Recognizer: MicrophoneRecognizer, @unchecked Sendable {
         converter = SpeechBuffers(format: prepared.format)
         self.failed = failed
         self.update = update
-        let (sound, feed) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingOldest(100))
+        // Retain at least ten seconds even when the input-only microphone sends 20 ms buffers.
+        let (sound, feed) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingOldest(500))
         self.feed = feed
         self.sound = sound
     }

@@ -20,7 +20,7 @@ final class Loudness: Sendable {
     }
 
     /// Whether the microphone has sent anything since `time` (a `CACurrentMediaTime`). Silence counts: a working
-    /// microphone sends a piece every tenth of a second whatever it hears.
+    /// microphone keeps sending buffers even in a silent room.
     func heard(since time: CFTimeInterval) -> Bool {
         state.withLock { $0.at >= time }
     }

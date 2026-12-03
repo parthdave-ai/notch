@@ -31,6 +31,7 @@ if [[ "${1:-}" == "--headless" ]]; then
     exit 0
 fi
 say -v Samantha -o "$work/speech.aiff" "The purple flowers in the garden open every morning."
+afconvert -f WAVE -d LEF32@48000 -c 1 "$work/speech.aiff" "$work/voice-isolation.wav"
 if [[ "${1:-}" == "--build-only" ]]; then
     echo "$app"
     exit 0

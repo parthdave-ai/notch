@@ -18,7 +18,7 @@ Back to the [front page](../README.md).
 - **DICTATE.** Talk, and your words appear under the notch. Click the model name under the words to switch while speaking. The microphone stays open, earlier speech stays in the same transcript, and your choice carries over to the next dictation. Stop with the shortcut or click the words or meter. The text goes
   into the text box you are in, and onto the clipboard. While you talk, the Mac's sound is off, so the microphone hears
   only you. Or switch on HEAR THE MAC'S SOUND TOO, and what the Mac plays is written down as well: the other side of a
-  call, a video. For faster microphone startup, turn off **Remove background noise** in **Settings → Speech → Dictation**.
+  call, a video. With **Mute the Mac while dictating** and **Remove background noise** enabled, Dictate opens the microphone on demand and isolates your voice locally. When the speakers stay audible, macOS sets up echo cancellation before listening.
 - **TRANSCRIBE.** Writes down what is said in a video or a sound file. Press it, then PASTE LINK for the link on your
   clipboard, or CHOOSE FILE for one of your newest recordings. Or drag a video, a sound file or a link onto the notch.
   The notch shows how far it is; point at it for STOP TRANSCRIBING. The transcript is saved right on your Desktop as a
