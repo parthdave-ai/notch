@@ -1,4 +1,49 @@
 import CoreGraphics
+import os
+
+/// Tracks an input tap's requested state across its callback thread and Settings.
+/// A timeout that arrives after disabling the feature cannot re-enable the tap.
+final class TapRecovery {
+    private struct State {
+        var requested = false
+        var tripped = false
+        var timeouts: [Double] = []
+    }
+    static let maxTimeouts = 4
+    static let window = 10.0
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    var tripped: Bool { state.withLock { $0.tripped } }
+    var requested: Bool { state.withLock { $0.requested } }
+
+    func start(explicit: Bool) -> Bool {
+        state.withLock { state in
+            if explicit { state.tripped = false; state.timeouts.removeAll() }
+            guard !state.tripped else { return false }
+            state.requested = true
+            return true
+        }
+    }
+
+    func stop() { state.withLock { $0.requested = false } }
+
+    enum Result { case ignored, retried, tripped }
+
+    func timedOut(at time: Double, retry: () -> Void) -> Result {
+        state.withLock { state in
+            guard state.requested, !state.tripped else { return .ignored }
+            state.timeouts.removeAll { time - $0 > Self.window }
+            state.timeouts.append(time)
+            guard state.timeouts.count <= Self.maxTimeouts else {
+                state.tripped = true
+                state.requested = false
+                return .tripped
+            }
+            retry()
+            return .retried
+        }
+    }
+}
 
 /// Pure state machine for Caps Lock as a hyper key (F18 down adds ⌃⌥⇧⌘ to other keys).
 /// Kept free of Mach ports, WindowServer IPC, and IOHID so stuck-key recovery across Secure Event Input,
@@ -8,23 +53,15 @@ struct HyperState {
         case pass              // pass the event through untouched
         case swallow           // swallow F18 itself
         case addHyper          // attach ⌃⌥⇧⌘ to the event and pass through
-        case reenable          // tap disabled by timeout: re-enable (rate-limited)
-        case tripTimeoutLimit  // too many timeouts in a short window: stop instead of looping freezes
     }
 
     private(set) var held = false
     private var lastF18 = 0.0           // timestamp of the most recent F18 keyDown (initial or auto-repeat)
-    private var timeouts: [Double] = [] // timestamps (seconds) of recent tapDisabledByTimeout events
 
     /// Maximum seconds since the last F18 keyDown before a stranded `held` state auto-expires.
     /// Crucially, non-F18 keys never extend `lastF18`, so even continuous typing after a lost F18 keyUp
     /// recovers automatically in a few seconds instead of staying stuck until the user stops typing.
     static let maxIdleHold = 3.5
-
-    /// More than this many timeouts within `timeoutWindow` seconds trips the breaker instead of endlessly
-    /// re-enabling a stalling keyboard tap.
-    static let maxTimeouts = 4
-    static let timeoutWindow = 10.0
 
     mutating func reset() {
         held = false
@@ -45,13 +82,7 @@ struct HyperState {
         now: Double,
         secureInput: Bool = false
     ) -> Action {
-        if type == .tapDisabledByTimeout {
-            reset()
-            timeouts.removeAll { now - $0 > HyperState.timeoutWindow }
-            timeouts.append(now)
-            return timeouts.count <= HyperState.maxTimeouts ? .reenable : .tripTimeoutLimit
-        }
-        if type == .tapDisabledByUserInput {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             reset()
             return .pass
         }

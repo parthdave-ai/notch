@@ -3,12 +3,16 @@ import AVFoundation
 
 /// Live camera picture, flipped like a mirror. The camera runs from the moment this view is made until `stop`.
 final class Camera: NSView {
-    enum State { case starting, ready, permissionDenied, unavailable }
-    private let session = AVCaptureSession()
+    typealias State = CameraStatus.State
+    private let session: AVCaptureSession
+    private let status: CameraStatus
     private let queue = DispatchQueue(label: "notch.camera")   // starting and stopping block, so they happen here, in order
     private var stopped = false
 
     init(onState: @escaping (State) -> Void = { _ in }) {
+        let captureSession = AVCaptureSession()
+        session = captureSession
+        status = CameraStatus(session: captureSession, receive: onState)
         super.init(frame: .zero)
         let preview = AVCaptureVideoPreviewLayer(session: session)
         preview.videoGravity = .resizeAspectFill
@@ -16,30 +20,30 @@ final class Camera: NSView {
         wantsLayer = true
 
         // The first use shows the macOS camera prompt.
-        AVCaptureDevice.requestAccess(for: .video) { [self] allowed in
-            queue.async { [self] in
-                guard !stopped else { return }
-                guard allowed else { return DispatchQueue.main.async { onState(.permissionDenied) } }
-                guard let device = AVCaptureDevice.default(for: .video) else { return DispatchQueue.main.async { onState(.unavailable) } }
+        AVCaptureDevice.requestAccess(for: .video) { [weak self] allowed in
+            guard let self else { return }
+            self.queue.async {
+                guard !self.stopped else { return }
+                guard allowed else { return DispatchQueue.main.async { self.status.update(.permissionDenied) } }
+                guard let device = AVCaptureDevice.default(for: .video) else { return DispatchQueue.main.async { self.status.update(.unavailable) } }
                 do {
                     let input = try AVCaptureDeviceInput(device: device)
-                    guard session.canAddInput(input) else { return DispatchQueue.main.async { onState(.unavailable) } }
-                    session.addInput(input)
+                    guard self.session.canAddInput(input) else { return DispatchQueue.main.async { self.status.update(.unavailable) } }
+                    self.session.addInput(input)
                 } catch {
                     Log.failed(.panel, "the camera would not open", error: error)
-                    return DispatchQueue.main.async { onState(.unavailable) }
+                    return DispatchQueue.main.async { self.status.update(.unavailable) }
                 }
-                session.startRunning()
-                guard session.isRunning else {
+                self.session.startRunning()
+                guard self.session.isRunning else {
                     Log.failed(.panel, "the camera would not start")
-                    return DispatchQueue.main.async { onState(.unavailable) }
+                    return DispatchQueue.main.async { self.status.update(.unavailable) }
                 }
                 DispatchQueue.main.async {
                     if let connection = preview.connection, connection.isVideoMirroringSupported {
                         connection.automaticallyAdjustsVideoMirroring = false
                         connection.isVideoMirrored = true
                     }
-                    onState(.ready)
                 }
             }
         }
@@ -47,6 +51,7 @@ final class Camera: NSView {
     required init?(coder _: NSCoder) { nil }
 
     func stop() {
+        status.close()
         queue.async { [self] in
             stopped = true
             session.stopRunning()

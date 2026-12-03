@@ -11,9 +11,9 @@
 <meta property="og:site_name" content="Notch">
 <meta property="og:title" content="Notch · Useful tools in your MacBook notch">
 <meta property="og:description" content="A free, open-source Mac app: live system numbers, screen capture, dictation, window snapping, a hyper key, a mirror and transcripts of any video, in the notch.">
-<meta property="og:url" content="https://whatdoesthefoxsay2u.github.io/notch/">
-<link rel="canonical" href="https://whatdoesthefoxsay2u.github.io/notch/">
-<meta property="og:image" content="https://whatdoesthefoxsay2u.github.io/notch/assets/og.png">
+<meta property="og:url" content="https://parthdave-ai.github.io/notch/">
+<link rel="canonical" href="https://parthdave-ai.github.io/notch/">
+<meta property="og:image" content="https://parthdave-ai.github.io/notch/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Useful tools, right in your notch: a MacBook screen with the Notch panel open under the notch, five live readings above a row of tools.">
@@ -1574,7 +1574,7 @@ West   1,105  1,330</pre>
                   <ul class="tm__list" aria-label="The commands">
                     <li data-line><code>./build.sh</code> <span>builds Notch.app</span></li>
                     <li data-line><code>./test.sh</code> <span>runs the logic tests</span></li>
-                    <li data-line><code>scripts/rules.sh</code> <span>checks the rules: no&nbsp;network code, no&nbsp;library</span></li>
+                    <li data-line><code>scripts/rules.sh</code> <span>checks that capture and speech stay offline</span></li>
                     <li class="tm__wait" aria-hidden="true"><code><span data-cmd></span><i class="kd__caret"></i></code></li>
                   </ul>
                 </div>
@@ -1589,7 +1589,7 @@ West   1,105  1,330</pre>
           <div class="bay__stage rl__stage">
             <ul class="rl__list" aria-label="The rules every change keeps">
               <li><b class="pair__name">No libraries</b> <span class="pair__line">Only what ships with macOS and&nbsp;Swift.</span></li>
-              <li><b class="pair__name">No network code, no telemetry</b> <span class="pair__line">Notch itself cannot send&nbsp;anything.</span></li>
+              <li><b class="pair__name">Local capture, no telemetry</b> <span class="pair__line">Only the update helper checks&nbsp;GitHub.</span></li>
               <li><b class="pair__name">Off by default</b> <span class="pair__line">If it needs a permission or changes how the Mac&nbsp;behaves.</span></li>
             </ul>
             <div class="rl__cta">
@@ -1627,7 +1627,7 @@ West   1,105  1,330</pre>
         <p class="get__sent" role="status"></p>
         <!-- Requirements for the packaged build. -->
         <ul class="get__facts micro" aria-label="Good to know">
-          <li>Apple silicon</li><li>macOS 26 or later</li><li>A notch is optional</li><li>No network code</li>
+          <li>Apple silicon</li><li>macOS 26 or later</li><li>A notch is optional</li><li>Local processing</li>
         </ul>
         <p class="get__first">Open the disk image, drag Notch onto Applications, then open it from Applications. If macOS says Apple could not verify Notch and you trust the download, choose <b>Open&nbsp;Anyway</b> in System&nbsp;Settings&nbsp;› Privacy&nbsp;&amp;&nbsp;Security.</p>
       </div>

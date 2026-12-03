@@ -29,7 +29,7 @@ struct Sizes: View {
                 VStack(spacing: 0) {
                     ForEach(Array(Preset.allCases.enumerated()), id: \.element) { place, preset in
                         let weight = video.sizes[preset]
-                        Choice(name: preset.name, detail: detail(preset), weight: weight, saved: weight.map { Preset.saved($0, of: video.bytes) } ?? 0, first: place == 0) {
+                        Choice(name: preset.name, detail: detail(preset), weight: weight, unavailable: video.unavailableEstimates.contains(preset), saved: weight.map { Preset.saved($0, of: video.bytes) } ?? 0, first: place == 0) {
                             guard Date().timeIntervalSince(choseAt) >= 0.15 else { return }
                             shrink.compress(preset)
                         }
@@ -58,7 +58,7 @@ struct Sizes: View {
 
     /// What a size keeps of the picture, and what that is good for.
     private func detail(_ preset: Preset) -> String {
-        let plan = preset.plan(size: video.facts.size, seconds: video.facts.seconds, sound: video.facts.sound)
+        let plan = preset.plan(size: video.facts.size, seconds: video.facts.seconds, sound: video.facts.sound, audioBits: video.facts.audioBits)
         let picture = Preset.label(width: plan.width, height: plan.height)
         return switch preset {
         case .best: picture + " · LOOKS THE SAME"
@@ -73,6 +73,7 @@ struct Sizes: View {
 private struct Choice: View {
     let name: String, detail: String
     let weight: Int?   // the copy's weight, in bytes; nil while it is being worked out
+    let unavailable: Bool
     let saved: Int     // how much smaller that is, in percent
     let first: Bool
     let action: () -> Void
@@ -87,7 +88,7 @@ private struct Choice: View {
                 Text("≈" + Format.fileSize(weight))
                 Text("−\(saved)%").foregroundStyle(hot ? .black : gray).frame(width: 40, alignment: .trailing)
             } else {
-                Text(weight == nil ? "· · ·" : "LOW EST. GAIN").foregroundStyle(hot ? .black : gray)
+                Text(unavailable ? "SIZE UNKNOWN" : weight == nil ? "· · ·" : "LOW EST. GAIN").foregroundStyle(hot ? .black : gray)
             }
         }
         .font(mono(11)).tracking(1).lineLimit(1)

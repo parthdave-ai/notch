@@ -54,7 +54,7 @@ import UniformTypeIdentifiers
     var working: Working?   // nil when nothing is being transcribed
     var done: String?       // what the notch says for two seconds after the last one: "2,431 WORDS", "10 FILES"
     var near = false        // a recording or a link is being dragged close to the notch
-    var over = false        // and is on it now
+    var over = false { didSet { if over && !oldValue { watchRelease() } } }
     var video = false       // what is dragged is one video the notch can also compress: it will ask which
     /// The notch has widened to catch what is being dragged.
     var dropping: Bool { near || over }
@@ -63,6 +63,8 @@ import UniformTypeIdentifiers
     @ObservationIgnored var compresses: (NSPasteboard) -> Bool = { _ in false }   // whether a drag carries one video COMPRESS takes (`Shrink.video`)
     @ObservationIgnored private var waiting: [Queued] = []
     @ObservationIgnored private var job: Task<Void, Never>?      // works through `waiting`, one at a time
+    var isRunning: Bool { job != nil }
+    @ObservationIgnored private var shuttingDown = false
     @ObservationIgnored private var run = Run()
     @ObservationIgnored private var halted = false               // STOP was pressed, and Scribe's program is still going away
     @ObservationIgnored private var fade: Task<Void, Never>?     // the two-second clock of the DONE band
@@ -89,8 +91,7 @@ import UniformTypeIdentifiers
         var saved: [URL] = []     // the text files written on the Desktop
         var failed = 0
         var last = (title: "", text: "", words: 0)   // the last one saved
-        var name: String?         // the channel's or playlist's name, when they came from one
-        var folder: URL?          // the Desktop subfolder for a channel or playlist
+        var playlistNames: [String: String] = [:]   // folder path to list title
         var trouble: String?      // what the notch says of the last failure
     }
 
@@ -146,11 +147,26 @@ import UniformTypeIdentifiers
 
     /// STOP TRANSCRIBING, or Notch quitting: ends Scribe's program and forgets what was waiting. Texts already saved stay.
     func stop() {
-        guard let job, !halted else { return }
-        halted = true
+        guard let job else { return }
         waiting = []
         working = nil   // the notch folds at once; `wrapUp` follows when Scribe's program has gone
+        guard !halted else { return }   // a second Stop can clear files queued while the first child exits
+        halted = true
         job.cancel()
+    }
+
+    /// Quit waits for the decoder to exit and the current job to remove its temporary files.
+    func stopAndWait() async {
+        shuttingDown = true
+        if let dragMonitor { NSEvent.removeMonitor(dragMonitor); self.dragMonitor = nil }
+        if let localUpMonitor { NSEvent.removeMonitor(localUpMonitor); self.localUpMonitor = nil }
+        releaseWatch?.cancel()
+        fade?.cancel()
+        near = false
+        over = false
+        let current = job
+        stop()
+        await current?.value
     }
 
     /// Watches drags everywhere on the Mac, so that the notch widens as a recording or a link is dragged close to it,
@@ -161,7 +177,7 @@ import UniformTypeIdentifiers
             MainActor.assumeIsolated { self?.dragged(event.type) }   // macOS hands these over on the main thread
         }
         localUpMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
-            MainActor.assumeIsolated { self?.near = false }
+            MainActor.assumeIsolated { self?.near = false; self?.over = false }
             return event
         }
     }
@@ -180,7 +196,7 @@ import UniformTypeIdentifiers
 
     /// Puts recordings in line and starts on them, unless one is already in hand.
     private func add(_ entries: [Entry]) {
-        guard !entries.isEmpty, !Prefs.isSwitchedOff("SCRIBE") else { return }
+        guard !shuttingDown, !entries.isEmpty, !Prefs.isSwitchedOff("SCRIBE") else { return }
         let provider = model.provider
         if let issue = provider.setupIssue { return say(issue) }
         if !provider.supportsLinks, entries.contains(where: {
@@ -235,8 +251,7 @@ import UniformTypeIdentifiers
                 Queued(entry: .recording(recording.url, title: recording.title, folder: folder, prefix: String(format: "%0\(digits)d ", place + 1)),
                        model: item.model, speakers: item.speakers)
             }, at: 0)
-            run.name = list.title
-            run.folder = folder
+            run.playlistNames[folder.path] = list.title
         } catch {
             failed(error)
         }
@@ -304,9 +319,12 @@ import UniformTypeIdentifiers
         let run = self.run, stopped = halted
         self.run = Run()
         halted = false
-        guard waiting.isEmpty else { return begin() }   // something was handed over while a stopped job was winding up
-        working = nil
-        if stopped {
+        guard !shuttingDown else { return }
+        if waiting.isEmpty { working = nil }
+        if !waiting.isEmpty {
+            // The new queue owns the progress strip, but completed files from the old one still get a card.
+            begin()
+        } else if stopped {
             say(run.saved.isEmpty ? "STOPPED" : "STOPPED · \(run.saved.count) OF \(run.taken) SAVED")
         } else if run.saved.isEmpty {
             say(run.trouble ?? "NOTHING TO TRANSCRIBE")
@@ -316,13 +334,14 @@ import UniformTypeIdentifiers
                 try? await Task.sleep(for: .seconds(2))
                 guard !Task.isCancelled else { return }
                 done = nil
-                if run.failed > 0 { say("\(run.failed) OF \(run.taken) FAILED") }
+                if run.failed > 0 { say("\(run.failed) OF \(run.saved.count + run.failed) FAILED") }
             }
         }
         guard !run.saved.isEmpty else { return }
         let one = run.saved.count == 1
-        let folder = one ? run.saved[0].deletingLastPathComponent() : (run.folder ?? Transcribe.desktop)
-        TranscriptCard.show(run.saved, title: one ? run.last.title : run.name ?? Transcript.count(run.saved.count, "RECORDING"), folder: folder,
+        let folder = Transcript.batchFolder(for: run.saved) ?? Transcribe.desktop
+        let title = one ? run.last.title : run.playlistNames[folder.path] ?? Transcript.count(run.saved.count, "RECORDING")
+        TranscriptCard.show(run.saved, title: title, folder: folder,
                             text: one ? run.last.text : nil, words: run.last.words) { [weak self] line in self?.say(line) }
     }
 

@@ -40,7 +40,7 @@ grep -r -I -n -E --exclude-dir=.git --exclude=.git --exclude-dir=.build --exclud
   broke "no personal paths: use ~ or a relative path"
 
 # 4. build.sh is the only way to make the app.
-[ -n "$(find . \( -name .git -o -name .swiftpm \) -prune -o \( -name '*.xcodeproj' -o -name '*.xcworkspace' \) -print)" ] &&
+[ -n "$(find . \( -name .git -o -name .swiftpm -o -name .build -o -name build -o -name dist -o -name '*.app' \) -prune -o \( -name '*.xcodeproj' -o -name '*.xcworkspace' \) -print)" ] &&
   broke "no Xcode project: build.sh makes the app"
 
 # 5. No outside libraries.

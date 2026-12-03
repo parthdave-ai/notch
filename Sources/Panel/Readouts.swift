@@ -31,6 +31,11 @@ struct Readouts: View {
         .frame(width: panelWidth)
         .foregroundStyle(.white)
         .onAppear { live = true }
+        .onChange(of: switchedOff) { _, hidden in
+            if hidden.contains("CAM") { mirror = false }
+            if hidden.contains("SCRIBE") { scribing = false }
+            if hidden.contains("TOP") { freeing = false }
+        }
         .onChange(of: freeing) { _, visible in stats.setMemoryListVisible(visible) }
         .onDisappear { stats.setMemoryListVisible(false) }
     }
@@ -91,12 +96,14 @@ struct Readouts: View {
                 if shows("TEXT") { Cell(name: "TEXT", share: share) { tools.run(.text) } rest: { Glyph(name: "TEXT") } }
                 if shows("REC") {
                     // While recording, the same cell shows the running time and stops it.
-                    Cell(name: tools.recording == nil ? "REC" : "STOP", share: share) { tools.run(.rec) } rest: {
+                    Cell(name: tools.isRecording ? "STOP" : "REC", share: share) { tools.run(.rec) } rest: {
                         if let started = tools.recording {
                             HStack(spacing: 6) {
                                 Rectangle().fill(tools.paused == nil ? red : gray).frame(width: 8, height: 8)   // red only while it really records
                                 RecordingClock(started: started, paused: tools.paused).font(mono(11)).monospacedDigit()
                             }
+                        } else if tools.isRecording {
+                            Text("STARTING").font(mono(10))
                         } else {
                             Glyph(name: "REC")
                         }

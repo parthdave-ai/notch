@@ -81,9 +81,11 @@ enum Scribe {
             modified = date
             let reader = Task<String?, Never> {
                 do {
-                    for try await line in Scribe.lines(["--version"], at: program) {
-                        if let name = Scribe.model(inVersionLine: line) { return name }
+                    var model: String?
+                    try await Scribe.consume(["--version"], at: program) { line in
+                        if let name = Scribe.model(inVersionLine: line) { model = name }
                     }
+                    return model
                 } catch {}
                 return nil
             }
@@ -130,10 +132,10 @@ enum Scribe {
     /// Works on one recording, a file's path or a link: tells `progress` how far it is, then hands back the
     /// transcript. `speakers`: whether to tell who is speaking. Cancelling the task that waits ends Scribe's program,
     /// which tidies up after itself.
-    static func transcribe(_ input: String, speakers: Bool, progress: @escaping @MainActor (Line.Progress) -> Void) async throws -> Transcript {
+    static func transcribe(_ input: String, speakers: Bool, at executable: URL? = program, progress: @escaping @MainActor (Line.Progress) -> Void) async throws -> Transcript {
         var transcript: Transcript?
         do {
-            for try await line in lines(["--job", input] + (speakers ? [] : ["--no-speakers"])) {
+            try await consume(["--job", input] + (speakers ? [] : ["--no-speakers"]), at: executable) { line in
                 switch try read(line) {
                 case .progress(let now): await progress(now)
                 case .done(let finished): transcript = finished
@@ -150,10 +152,10 @@ enum Scribe {
 
     /// What a channel or a playlist holds: the newest `limit` of a channel, the first `limit` of a playlist. Scribe
     /// asks the site for the list only; nothing is fetched.
-    static func list(_ link: String, limit: Int) async throws -> Listing {
+    static func list(_ link: String, limit: Int, at executable: URL? = program) async throws -> Listing {
         var listing: Listing?
         do {
-            for try await line in lines(["--list", link, "--limit", String(limit)]) {
+            try await consume(["--list", link, "--limit", String(limit)], at: executable) { line in
                 if let read = try readList(line) { listing = read }
             }
         } catch let end as Ended {
@@ -164,42 +166,56 @@ enum Scribe {
         return listing
     }
 
-    /// Starts Scribe's program with `arguments` and gives back what it prints, a line at a time, until it ends.
-    /// A program that ends badly ends the lines with `Ended`. Letting go of the lines early ends the program.
-    private static func lines(_ arguments: [String], at program: URL? = Scribe.program) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { lines in
-            guard let program else { return lines.finish(throwing: Failure.missing) }
-            let process = Process(), printed = Pipe()
-            process.executableURL = program
-            process.arguments = arguments
-            process.standardInput = FileHandle.nullDevice
-            process.standardOutput = printed
-            process.standardError = FileHandle.nullDevice
-            // How the program ended, handed over by macOS the moment it does. Asked for before it starts, so an end is
-            // never missed. (Waiting for the end with `waitUntilExit` instead hung now and then, away from the main
-            // thread: seen at the eighth of ten short jobs, 17 Nov 2026, MacBook Pro M1 Pro.)
-            let (ends, ended) = AsyncStream<Int32>.makeStream()
-            process.terminationHandler = { process in
-                ended.yield(process.terminationStatus)
-                ended.finish()
-            }
-            do { try process.run() } catch { return lines.finish(throwing: Failure.missing) }
-            try? printed.fileHandleForWriting.close()   // Notch's own end of the pipe: with it open, the lines would never end
-            // Off the main thread, and at the low priority Scribe itself works at: waiting for a line is waiting.
-            let reading = Task.detached(priority: .utility) {
-                do {
-                    for try await line in printed.fileHandleForReading.bytes.lines { lines.yield(line) }
-                    var status: Int32 = 0
-                    for await end in ends { status = end }   // the lines have ended, so the program is ending
-                    lines.finish(throwing: status == 0 ? nil : Ended(status: status))
-                } catch {
-                    lines.finish(throwing: error)
+    /// Consume the output while the process runs. Cancellation closes the line stream immediately,
+    /// then waits for the child to exit before another job starts or the app finishes quitting.
+    private static func consume(_ arguments: [String], at program: URL?, _ handle: (String) async throws -> Void) async throws {
+        try Task.checkCancellation()
+        guard let program else { throw Failure.missing }
+        let process = Process(), printed = Pipe()
+        process.executableURL = program
+        process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = printed
+        process.standardError = FileHandle.nullDevice
+
+        let (ends, ended) = AsyncStream<Int32>.makeStream()
+        process.terminationHandler = { child in
+            ended.yield(child.terminationStatus)
+            ended.finish()
+        }
+        do { try process.run() } catch { throw Failure.missing }
+        try? printed.fileHandleForWriting.close()
+        // Independent of the caller's cancellation: cleanup must observe the actual child exit.
+        let exited = Task { for await status in ends { return status }; return Int32(-1) }
+        let (lines, output) = AsyncThrowingStream<String, Error>.makeStream()
+        let reading = Task.detached(priority: .utility) {
+            do {
+                for try await line in printed.fileHandleForReading.bytes.lines {
+                    if case .terminated = output.yield(line) { break }
                 }
+                output.finish()
+            } catch { output.finish(throwing: error) }
+        }
+        defer { reading.cancel(); try? printed.fileHandleForReading.close() }
+        try await withTaskCancellationHandler {
+            do {
+                for try await line in lines {
+                    try Task.checkCancellation()
+                    try await handle(line)
+                }
+            } catch {
+                output.finish()
+                LocalSpeechProcess.stop(process)
+                _ = await exited.value
+                try Task.checkCancellation()
+                throw error
             }
-            lines.onTermination = { _ in
-                reading.cancel()
-                if process.isRunning { process.terminate() }   // Scribe takes this as STOP: it removes what it had fetched and ends
-            }
+            let status = await exited.value
+            try Task.checkCancellation()
+            if status != 0 { throw Ended(status: status) }
+        } onCancel: {
+            output.finish()
+            LocalSpeechProcess.stop(process)
         }
     }
 }

@@ -1,29 +1,43 @@
 import AppKit
 
-/// Four mouse-through strips outline the window without covering a video underneath.
+/// Mouse-through edge panels outline the window without covering a video underneath.
 enum Pointer {
     private static var panels: [OutlinePanel] = []
+    private static var measured: (window: CGWindowID, radius: CGFloat)?
     private static var movement: Timer?
     private static var generation = 0
 
     static func hide() {
         generation += 1
+        measured = nil
         movement?.invalidate()
         movement = nil
         for panel in panels { panel.orderOut(nil) }
     }
 
-    static func show(_ place: Place?, source: CGRect, at pointer: CGPoint) {
-        guard Swipe.running else { return hide() }
-        let display = Windows.displayBounds(at: pointer, fallback: source)
-        let destination = frame(for: place, source: source, display: display)
-        draw(destination, from: nil, on: display.screen, color: place?.color ?? .white)
+    private static func desktopRadius(for target: Target) -> CGFloat {
+        if target.fullScreen { return SnapAppearance.desktopRadius }
+        if let measured, measured.window == target.number { return measured.radius }
+        let radius = PrivateCalls.cornerRadius(of: target.number) ?? SnapAppearance.desktopRadius
+        measured = (target.number, radius)
+        return radius
     }
 
-    static func finish(_ place: Place?, source: CGRect, display: (screen: CGRect, room: CGRect)) {
+    static func show(_ place: Place?, target: Target, at pointer: CGPoint) {
+        guard Swipe.running else { return hide() }
+        let display = Windows.displayBounds(at: pointer, fallback: target.frame)
+        let destination = frame(for: place, source: target.frame, display: display)
+        let radius = SnapAppearance.radius(for: place, sourceIsFullScreen: target.fullScreen, desktopRadius: desktopRadius(for: target))
+        draw(destination, radius: radius, from: nil, on: display.screen, color: place?.color ?? .white)
+    }
+
+    static func finish(_ place: Place?, target: Target, display: (screen: CGRect, room: CGRect)) {
         guard Swipe.running, let place, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return hide() }
-        let destination = frame(for: place, source: source, display: display)
-        draw(destination, from: source, on: display.screen, color: place.color)
+        let destination = frame(for: place, source: target.frame, display: display)
+        let desktop = desktopRadius(for: target)
+        let radius = SnapAppearance.radius(for: place, sourceIsFullScreen: target.fullScreen, desktopRadius: desktop)
+        draw(destination, radius: radius, from: (target.frame, target.fullScreen ? 0 : desktop), on: display.screen, color: place.color)
+        measured = nil
     }
 
     private static func frame(for place: Place?, source: CGRect, display: (screen: CGRect, room: CGRect)) -> CGRect {
@@ -34,28 +48,28 @@ enum Pointer {
         }
     }
 
-    private static func draw(_ destination: CGRect, from source: CGRect?, on display: CGRect, color: NSColor) {
-        guard let main = NSScreen.screens.first else { return hide() }
-        func clipped(_ rect: CGRect) -> CGRect? {
-            let part = rect.intersection(display)
-            guard !part.isNull, part.width > 4, part.height > 4 else { return nil }
-            return CGRect(x: part.minX, y: main.frame.maxY - part.maxY, width: part.width, height: part.height)
+    private static func draw(_ destination: CGRect, radius: CGFloat, from source: (frame: CGRect, radius: CGFloat)?, on display: CGRect, color: NSColor) {
+        guard let main = NSScreen.screens.first, destination.width > 4, destination.height > 4,
+              destination.intersects(display) else { return hide() }
+        func appKit(_ rect: CGRect) -> CGRect {
+            CGRect(x: rect.minX, y: main.frame.maxY - rect.maxY, width: rect.width, height: rect.height)
         }
-        guard let end = clipped(destination) else { return hide() }
+        let end = appKit(destination), screen = appKit(display)
         movement?.invalidate()
         movement = nil
         generation += 1
         if panels.isEmpty { panels = SnapEdge.allCases.map(OutlinePanel.init) }
-        let start = source.flatMap(clipped) ?? end
+        let start = source.map { appKit($0.frame) } ?? end
+        let startRadius = source?.radius ?? radius
         let settling = source != nil
         for panel in panels {
             panel.appearance(color: color, settling: settling)
-            panel.outline(start)
+            panel.outline(start, radius: startRadius, on: screen)
         }
         guard settling else { return }
         let current = generation
         let duration = SnapAppearance.settleDuration
-        if start != end {
+        if start != end || startRadius != radius {
             // The backing for each edge stays narrow at every instant, even when it crosses displays or
             // travels from one half to the other. A fresh gesture cancels this short animation immediately.
             let began = CACurrentMediaTime()
@@ -67,7 +81,8 @@ enum Pointer {
                                    y: end.minY + (start.minY - end.minY) * remaining,
                                    width: end.width + (start.width - end.width) * remaining,
                                    height: end.height + (start.height - end.height) * remaining)
-                for panel in panels { panel.outline(frame) }
+                let curve = radius + (startRadius - radius) * remaining
+                for panel in panels { panel.outline(frame, radius: curve, on: screen) }
                 if t == 1 { timer.invalidate() }
             }
             movement = timer
@@ -85,6 +100,8 @@ enum Pointer {
         private let edge = CAShapeLayer()
         private let keyline = CAShapeLayer()
         private var lastLocalRect: CGRect?
+        private var lastRadius: CGFloat?
+        private var lastSize: CGSize?
 
         init(_ side: SnapEdge) {
             self.side = side
@@ -102,7 +119,7 @@ enum Pointer {
             view.layer?.masksToBounds = true
             contentView = view
             keyline.strokeColor = NSColor.black.withAlphaComponent(0.55).cgColor
-            keyline.lineWidth = SnapAppearance.lineWidth + 1.5
+            keyline.lineWidth = SnapAppearance.keylineWidth
             edge.lineWidth = SnapAppearance.lineWidth
             for shape in [keyline, edge] {
                 shape.fillColor = nil
@@ -130,8 +147,8 @@ enum Pointer {
             CATransaction.commit()
         }
 
-        func outline(_ rect: CGRect) {
-            let strip = side.frame(in: rect)
+        func outline(_ rect: CGRect, radius: CGFloat, on screen: CGRect) {
+            let strip = side.frame(in: rect, radius: radius).intersection(screen)
             guard !strip.isEmpty else {
                 if isVisible { orderOut(nil) }
                 return
@@ -139,11 +156,11 @@ enum Pointer {
             if frame != strip { setFrame(strip, display: false) }
             // Each strip clips the same path, so the dashes and rounded corners meet at each seam.
             let local = rect.offsetBy(dx: -strip.minX, dy: -strip.minY)
-            if local != lastLocalRect || edge.contentsScale != backingScaleFactor {
+            if local != lastLocalRect || radius != lastRadius || strip.size != lastSize || edge.contentsScale != backingScaleFactor {
                 lastLocalRect = local
-                let inset = local.insetBy(dx: keyline.lineWidth / 2, dy: keyline.lineWidth / 2)
-                let radius = min(SnapAppearance.radius, inset.width / 2, inset.height / 2)
-                let path = CGPath(roundedRect: inset, cornerWidth: radius, cornerHeight: radius, transform: nil)
+                lastRadius = radius
+                lastSize = strip.size
+                let path = SnapAppearance.outline(in: local, radius: radius)
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 for shape in [keyline, edge] {

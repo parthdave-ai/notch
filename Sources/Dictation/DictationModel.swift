@@ -28,7 +28,23 @@ enum DictationModel: Hashable {
 protocol MicrophoneRecognizer: AnyObject, Sendable {
     func hear(_ buffer: AVAudioPCMBuffer)
     func finish() async throws
-    func cancel()
+    /// Stop accepting input immediately. The task finishes after the decoder has released its resources.
+    @discardableResult func cancel() -> Task<Void, Never>
+}
+
+/// A burst of broken input routes must stop, but healthy microphone changes in a long session
+/// must not permanently consume its ability to recover.
+struct MicrophoneRecovery {
+    private var openedAt = 0.0
+    private var attempts = 0
+
+    mutating func opened(at time: Double) { openedAt = time }
+    mutating func heard(at time: Double) { if time - openedAt >= 10 { attempts = 0 } }
+    mutating func retry() -> Bool {
+        guard attempts < 5 else { return false }
+        attempts += 1
+        return true
+    }
 }
 
 /// Converts microphone buffers to owned chunks. The original tap buffer belongs to AVAudioEngine.
@@ -51,7 +67,7 @@ final class SpeechBuffers {
         return mono
     }
 
-    func convert(_ sound: AVAudioPCMBuffer?, yield: (AVAudioPCMBuffer) -> Void) throws {
+    func convert(_ sound: AVAudioPCMBuffer?, yield: (AVAudioPCMBuffer) throws -> Void) throws {
         if let sound, converter?.inputFormat != sound.format {
             if converter != nil { try convert(nil, yield: yield) }
             converter = AVAudioConverter(from: sound.format, to: format)
@@ -70,7 +86,7 @@ final class SpeechBuffers {
                 return nil
             }
             if status == .error { throw error ?? CocoaError(.fileReadUnknown) }
-            if piece.frameLength > 0 { yield(piece) }
+            if piece.frameLength > 0 { try yield(piece) }
             if status != .haveData || piece.frameLength == 0 { return }
         }
     }

@@ -170,6 +170,11 @@ struct PracticeSurface: NSViewRepresentable {
                     if !event.momentumPhase.intersection([.ended, .cancelled]).isEmpty { consumeMomentum = false }
                     return claimed
                 }
+                // A fresh wheel or touch can arrive without an end for the previous inertial tail.
+                if event.phase.contains(.mayBegin) ||
+                    (event.phase.isEmpty && (event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0)) {
+                    consumeMomentum = false
+                }
                 if event.phase.contains(.began) {
                     consumeMomentum = false
                     if input != nil, !armed { end(cancelled: true) }

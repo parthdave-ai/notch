@@ -76,7 +76,7 @@ app again. A short line under the notch says what happened (COPIED 120 CHARS) or
 - Window Snapping needs a trackpad, built in or a Magic Trackpad. Knocks need a Force Touch trackpad.
 - DICTATE needs a microphone and Apple's on-device speech engine, which Apple does not list by Mac; without either,
   DICTATE hides. It listens in your Mac's language when the engine has it, and in US English otherwise.
-- MIC in a recording needs a microphone, and MIRROR and CAM a camera. Each hides without one.
+- MIC in a recording needs a microphone. Switch MIC off to record without one. MIRROR and CAM hide when no camera is connected.
 - TRANSCRIBE with its default model needs the [Scribe](https://github.com/parthdave-ai/scribe) app. Selecting Scribe or starting a Scribe job checks that it is installed. Links also need yt-dlp, which Scribe's installer adds. A channel or a playlist needs a Scribe
   that can list one (`scribe --list`): an older one gets UPDATE SCRIBE.
 
@@ -105,7 +105,7 @@ On first launch, a card under the notch introduces the panel and offers START AT
 
 **About the signature.** This release uses an ad hoc signature and has no Apple notarization ticket. To check the installed bundle’s integrity, run `codesign --verify --strict /Applications/Notch.app`. A successful check exits silently. Download a fresh copy from the [GitHub releases](https://github.com/parthdave-ai/notch/releases) if verification fails.
 
-**Updates.** Find the installed version in **Settings → System**. Run the installer again to update, or quit Notch and replace it with the new copy in Finder. Your saved preferences carry over.
+**Updates.** From 0.10.30, open **Settings → System → Check for Updates**. Notch compares your installed version with the latest stable release on GitHub. Automatic Updates checks daily, verifies the signed download and restarts an installed copy when capture, dictation and file work are idle. Turn that switch off to check manually and use **Install and Restart** when convenient. Earlier copies receive this feature through the usual installer.
 
 ## Build from source
 
@@ -139,7 +139,7 @@ stands, and opens its list there.
 | Permission | For | Why | macOS asks |
 |---|---|---|---|
 | Screen & System Audio Recording | SHOT, TEXT, REC | To see the part of the screen you chose. In a recording with SOUND on, also to hear what the Mac plays | at the first SHOT, TEXT or REC |
-| Microphone | DICTATE; MIC in a recording | To hear you | at the first dictation; the first time you switch MIC on |
+| Microphone | DICTATE; MIC in a recording | To hear you | at the first dictation; the first time you start a recording with MIC on |
 | Speech Recognition | DICTATE | To turn your speech into text, on this Mac | at the first dictation, if macOS asks for it at all |
 | Camera | MIRROR; CAM in a recording | To show you | at the first MIRROR; the first time you switch CAM on |
 | System Audio Recording Only | HEAR THE MAC'S SOUND TOO | To write down what the Mac plays while you dictate | when you switch it on in Settings |
@@ -159,8 +159,7 @@ Good to know:
   an app while such a keyboard or trackpad watch runs has been reported to freeze the keyboard and pointer.
 - **System Audio Recording:** macOS asks once. After a no, only its switch in Privacy & Security turns it on. SOUND in
   a recording needs nothing extra: it comes with Screen Recording.
-- **MIC and CAM in a recording:** when macOS asks the first time, the recording being set up is called off, so its
-  question is not hidden under the dimmed screen. Start the recording again.
+- **MIC in a recording** asks at Start and continues when you allow access. If access was denied, enable it in Privacy & Security or turn MIC off in the strip. Switching CAM on for the first time closes the selection while macOS asks for camera access.
 - **Desktop:** macOS may ask once whether Notch may use your Desktop folder, where shots and recordings go. The
   gauges, FREE, the shortcuts and START AT LOGIN need no permission.
 - **TRANSCRIBE** has no permission of its own. CHOOSE FILE looks in your Desktop, Downloads and Movies folders for
@@ -171,16 +170,14 @@ Good to know:
 
 ## Privacy
 
-- **Nothing is sent.** Notch has no network code: no analytics, no crash reporting, no update check. It cannot send
-  anything anywhere.
+- **Release checks.** A separate updater requests public release metadata and signed downloads from GitHub. GitHub sees the connection and the updater’s user agent. Captures, transcripts and diagnostics stay on your Mac. Automatic Updates can be turned off in Settings → System.
 - **Everything runs on your Mac:** text reading with Apple's Vision, dictation with Apple SpeechTranscriber, Parakeet or Whisper,
   recording with your Mac's own video encoder.
 - **One download, by macOS.** The first dictation may say GETTING SPEECH MODEL: macOS fetches Apple's speech model
   for your language, from Apple. Your voice stays on your Mac.
 - **One more, when you ask: a link.** TRANSCRIBE with a link hands that link to Scribe, a separate app, which fetches
   the video's sound from its site with yt-dlp. The site sees that request, as it would from a browser. The words are
-  then worked out on your Mac, and nothing is uploaded. A file on your Mac is never sent anywhere. Notch itself
-  still has no network code: it only starts Scribe and reads what it prints. (The first time ever, Scribe fetches its
+  then worked out on your Mac, and nothing is uploaded. A file on your Mac is never sent anywhere. The transcription tool starts Scribe and reads its output locally. (The first time ever, Scribe fetches its
   speech models, about 1 GB.)
 - **Files it writes:** shots and recordings on your Desktop, named like `Shot 2026-11-16 18.30.00.png`,
   `Rec 2026-11-16 18.30.00.mp4` and, from COMPRESS, `Rec 2026-11-16 18.30.00 small.mp4`. The smaller copy of a video
@@ -214,7 +211,7 @@ Good to know:
 
 ![Pinned MacBook preview with the enabled gauges and tools](images/settings-preview.png)
 
-SET opens seven pages. A MacBook preview stays pinned above them as you switch pages or scroll. The display preview uses example readings and follows the gauges and tools you enable. Hover over a tool in the preview to see its name. **Notch** controls which gauges and tools appear. **Speech** has separate tabs for dictation and files. **Recording** holds quality and frame rate. **Window Snapping** has a hands-on tutorial. Choose a gesture or click the illustrated desktop to start practicing. Move the pointer and click again to snap the sample. You can also swipe or pinch on its title bar, or press Watch for a demonstration. Reset brings it back. The tutorial works with snapping switched off. **Hyper Key** shows a MacBook keyboard in the pinned header. The Caps Lock light and the four modifier keys show when Hyper Key is active. Switch Hyper Key on or off beside the page title. **Shortcuts** lets you change the keys assigned to each tool. **System** holds startup, privacy, permissions and the diagnostic report.
+SET opens seven pages. **Quit Notch** is always visible at the bottom of the sidebar. You can also press **⌘Q** while Settings is open. A MacBook preview stays pinned above them as you switch pages or scroll. The display preview uses example readings and follows the gauges and tools you enable. Hover over a tool in the preview to see its name. **Notch** controls which gauges and tools appear. **Speech** has separate tabs for dictation and files. **Recording** holds quality and frame rate. **Window Snapping** has a hands-on tutorial. Choose a gesture or click the illustrated desktop to start practicing. Move the pointer and click again to snap the sample. You can also swipe or pinch on its title bar, or press Watch for a demonstration. Reset brings it back. The tutorial works with snapping switched off. **Hyper Key** shows a MacBook keyboard in the pinned header. The Caps Lock light and the four modifier keys show when Hyper Key is active. Switch Hyper Key on or off beside the page title. **Shortcuts** lets you change the keys assigned to each tool. **System** holds startup, privacy, permissions and the diagnostic report.
 
 ![MacBook keyboard header with Caps Lock and the four Hyper modifiers lit](images/settings-keyboard.png)
 
@@ -236,12 +233,13 @@ SET opens seven pages. A MacBook preview stays pinned above them as you switch p
 | INCOGNITO | off | DICTATE and TEXT show and play nothing, and their text leaves the clipboard soon after (see Privacy). |
 | PERMISSIONS | | SCREEN, MICROPHONE, CAMERA, ACCESSIBILITY and SYSTEM AUDIO, each ON, OFF or NOT ASKED. Each has a key that opens its list in System Settings, where it is switched on and off. |
 | COPY REPORT | | Copies a few lines about your Mac and how Notch is set up, to paste into an issue (see Privacy). Notch sends nothing. |
-| QUIT Notch | | Quits Notch. A recording under way is finished first. Caps Lock and the Mac's sound come back. |
+| Quit Notch (sidebar) | | Quits Notch. A recording under way is finished first. Caps Lock and the Mac's sound come back. |
 
-A recording's strip remembers CAM, SOUND and CLICKS. SOUND and CLICKS start on. MIC starts off for every recording.
-During a call, leave SOUND on to record what you hear. Click MIC before Start to include your own voice too.
-When macOS reports which mic the call is using, Notch shares that input. If a busy input cannot be shared,
-the strip reports that the mic is unavailable. You can still record the screen and SOUND with MIC off.
+The recording strip starts with MIC, SOUND and CLICKS on. It remembers changes to each switch.
+With MIC and SOUND on, the saved MP4 plays your voice and the Mac’s audio together. Notch uses the captured
+computer audio to reduce matching speaker sound in the microphone. It shares the call’s input when macOS can
+identify it. If the selected microphone cannot deliver audio, Start reports the problem. Turn MIC off for a
+computer-audio-only recording.
 TRANSCRIBE's SPEAKERS switch is in the panel, beside PASTE LINK and CHOOSE FILE,
 and is kept too; it starts on. Settings → System shows the version and the build number, like
 Notch 0.9.0 (123).

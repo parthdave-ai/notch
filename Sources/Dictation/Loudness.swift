@@ -7,9 +7,11 @@ final class Loudness: Sendable {
     private let state = OSAllocatedUnfairLock(initialState: (value: Float(0), at: 0.0))
 
     func take(_ sound: AVAudioPCMBuffer) {
-        guard let samples = sound.floatChannelData?[0] else { return }
+        guard sound.frameLength > 0 else { return }
         var peak: Float = 0
-        for i in stride(from: 0, to: Int(sound.frameLength), by: 2) { peak = max(peak, abs(samples[i])) }
+        if let samples = sound.floatChannelData?[0] {
+            for i in stride(from: 0, to: Int(sound.frameLength), by: 2) { peak = max(peak, abs(samples[i * sound.stride])) }
+        }
         // Loudness the way ears hear it, in decibels: -50 and below counts as 0, -10 and above as 1.
         // Not the recording meter's scale (Session, -48 to 0 dB), on purpose: this one is full for loud speech, that one only at the loudest sound a file can hold.
         let loud = min(max((20 * log10(max(peak, 1e-6)) + 50) / 40, 0), 1)

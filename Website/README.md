@@ -146,7 +146,7 @@ a bay is `.pair__name` over `.pair__line` (15/600 over 14/400), along a bay's fo
 
 ## Where every number on the page comes from
 
-- **Source and dependencies.** Notch is written in Swift using Apple frameworks. `Package.swift` defines the logic test suite. `scripts/rules.sh` checks the source and built app for network code. See `VERSION` for the packaged version.
+- **Source and dependencies.** Notch is written in Swift using Apple frameworks. `Package.swift` defines the logic test suite. `scripts/rules.sh` checks that the main executable and feature code stay offline. See `VERSION` for the packaged version.
 - **Apple silicon, macOS 26 or later** (hero, `#download`): `Resources/Info.plist`, `LSMinimumSystemVersion` 26.0;
   `build.sh` builds for `arm64-apple-macos` at that version. Used every day on one Mac only: a 14-inch MacBook Pro,
   M1 Pro, macOS 27.
@@ -158,7 +158,7 @@ a bay is `.pair__name` over `.pair__line` (15/600 over 14/400), along a bay's fo
 - **Capture.** `Sources/Capture/Card.swift`: the card stays 6 s; COPY, SHOW, COMPRESS. `Sources/Capture/Tools.swift`:
   file names ("Shot <date>.png", "Rec <date>.mp4"). **78% smaller**: measured once, on a 31-minute 3K recording of a
   call, and written down where the setting was chosen (`Sources/Compress/Compress.swift`); the demo's sizes keep that
-  ratio and are made up. **0 uploads**: no network code.
+  ratio and are made up. **0 uploads**: the separate updater only downloads public releases.
 - **Dictation.** `Reports/Dictation research - results.tsv`, M1 Pro, 13 Nov 2026, on short clips outside the app:
   the final text is ready **0.19 s** (median) after the last sound; the first words come about 1 s after starting;
   1.4% of words wrong on clean read speech, 4.3% across all 97 clips. INCOGNITO (`Sources/Shared/Clipboard.swift`): the

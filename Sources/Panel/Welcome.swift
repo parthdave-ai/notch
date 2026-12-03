@@ -1,4 +1,5 @@
 import SwiftUI
+import ServiceManagement
 
 /// The card shown once, at the first launch: where the panel is, that nothing done here leaves this Mac, START AT LOGIN
 /// as a choice, and that each tool asks for its permission the first time it is used. The app puts it on screen while
@@ -6,7 +7,8 @@ import SwiftUI
 /// its lines.
 struct Welcome: View {
     let done: () -> Void
-    @State private var login = LoginItem.on   // macOS opens the app at login; added only when this switch is pressed
+    @State private var loginStatus = LoginItem.status
+    @State private var loginChangeFailed = false
 
     var body: some View {
         let name = AppInfo.name.uppercased()
@@ -15,16 +17,25 @@ struct Welcome: View {
             line(Text(Hardware.notchedScreen == nil ? "\(name) LIVES AT THE TOP CENTRE. HOVER TO OPEN IT." : "\(name) LIVES ON THE NOTCH. HOVER TO OPEN IT."))
             line(Text("NOTHING YOU DO HERE LEAVES THIS MAC."))
             rule
-            Key(on: login, action: { login = LoginItem.set(!login) }) {
+            let registered = LoginItem.requested(loginStatus)
+            Key(on: registered, action: {
+                loginStatus = LoginItem.set(!registered)
+                loginChangeFailed = LoginItem.requested(loginStatus) == registered
+            }) {
                 HStack(spacing: 9) {
-                    lamp(login)
+                    lamp(registered)
                     Text("START AT LOGIN")
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            // A copy outside Applications may move or go, so it is not added (`LoginItem`).
-            if !AppInfo.inApplications { caption(Text("MOVE \(name) TO APPLICATIONS FIRST")).padding(.leading, 25).padding(.top, 1) }
+            .disabled(!AppInfo.inApplications && !registered)
+            if loginChangeFailed { caption(Text("MACOS COULD NOT CHANGE THE LOGIN ITEM")).padding(.leading, 25) }
+            if loginStatus == .requiresApproval {
+                Button("Approve in Login Items…") { LoginItem.openSettings() }.padding(.leading, 25)
+            } else if !AppInfo.inApplications && !registered {
+                caption(Text("MOVE \(name) TO APPLICATIONS FIRST")).padding(.leading, 25).padding(.top, 1)
+            }
             rule
             HStack(spacing: 0) {
                 line(Text("EACH TOOL ASKS FOR ITS PERMISSION THE FIRST TIME."))
@@ -36,6 +47,13 @@ struct Welcome: View {
         .padding(EdgeInsets(top: 10, leading: 10, bottom: 14, trailing: 10))   // as Settings is
         .frame(width: panelWidth)
         .background(.black)
+        .onHover { inside in
+            if inside {
+                let status = LoginItem.status
+                if status != loginStatus { loginChangeFailed = false }
+                loginStatus = status
+            }
+        }
     }
 
     /// One line of the card, padded as a row of Settings is.

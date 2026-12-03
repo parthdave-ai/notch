@@ -86,6 +86,7 @@ in the settings, and which calls are not in Apple's published SDK.
   Mac, START AT LOGIN as a choice, and that each tool asks for its permission the first time.
 
 **Settings**
+- `AppUpdates.swift` schedules signed GitHub downloads and hands an idle restart to the installer. The separate executable in `Updater/` owns the HTTPS requests. It checks the release tag, archive digest, Ed25519 signature, bundle identity, version and macOS compatibility.
 - `SettingsView.swift`: the Settings window: a switch for each part, PERMISSIONS, COPY REPORT and the version line,
   the shortcuts, the hyper key, swiping, dictation, recording, START AT LOGIN, INCOGNITO and QUIT; a switch that waits
   for a permission is tried every second, and while the window is open the permissions are read again every second.
@@ -119,9 +120,9 @@ in the settings, and which calls are not in Apple's published SDK.
 **Recording**
 - `Session.swift`: one recording, from the options strip to the finished file.
 - `Recorder.swift`: the screen, the Mac's sound and the microphone, straight into an HEVC file; pause and resume.
+- `CallAudio.swift` aligns the microphone and computer audio on the capture clock and feeds one stereo playback track. `SpeakerEcho.swift` uses the computer audio as a reference to reduce matching speaker leakage.
 - `RecordingQuality.swift` sizes the stream before hardware encoding. SMALL fits 720p, BALANCED fits 1080p, and SHARP uses native pixels. ScreenCaptureKit samples the same source rectangle for all three.
-- `Strip.swift`: the row of keys beside the region: the options (MIC and CAM only on a Mac with a microphone and a
-  camera), start, pause, stop and the clock.
+- `Strip.swift`: the row of keys beside the region: the options (CAM only on a Mac with a camera), start, pause, stop and the clock.
 - `Stage.swift`: a bounded camera tile and optional click-through click marks. The capture filter includes only enabled overlays.
 - `RecordingBorder.swift`: four narrow edges around the chosen region keep the desktop underneath free of recording controls.
 
@@ -179,7 +180,7 @@ in the settings, and which calls are not in Apple's published SDK.
 - `Layout.swift`: whether a window is the title strip of a full-screen window, `TitleBar` rules restricting swipes
   strictly to the top title-bar section of real top-level resizable standard windows (never sub-windows, tabs, sidebars
   or content), and `SwipeMath` polar swipe cones and hysteresis.
-- `Pointer.swift` draws the dashed outline in four narrow click-through panels, leaving the window’s contents visible. On release the edges move and fade for 180 ms while the placement queue handles the window.
+- `Pointer.swift` reads the target’s window-server corner radius and draws a continuous dashed outline in thin click-through edges and corner tiles, leaving the window’s contents visible. On release the edges move and fade for 180 ms while the placement queue handles the window.
 - `Bars.swift`: verifies through Accessibility that a point is strictly on the top section of a real standard window.
 - `WindowList.swift`: the windows on screen, front to back, from the window server.
 - `Spaces.swift`: whether a display shows a full-screen Space.
@@ -280,7 +281,7 @@ be lost.
 | `hear` | false | HEAR THE MAC'S SOUND TOO |
 | `quality` | BALANCED | a recording's QUALITY |
 | `fps` | 60 | a recording's FRAMES / SEC |
-| `cam`, `mic`, `sound`, `clicks` | false, false, true, true | a recording's options |
+| `cam`, `recordingMicrophone`, `sound`, `clicks` | false, true, true, true | a recording's options |
 | `camShape`, `camWidth` | 0, 0 | the camera tile's shape and width |
 | `speakers` | true | TRANSCRIBE's SPEAKERS: tell who is speaking |
 

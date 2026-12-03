@@ -4,11 +4,18 @@ import Speech
 /// One dictation's line to the speech engine: sound goes in, text comes back.
 final class Recognizer: MicrophoneRecognizer, @unchecked Sendable {
     private let analyzer: SpeechAnalyzer
-    private let format: AVAudioFormat         // the sound the engine wants: 16 kHz, one channel
-    private var converter: AVAudioConverter?  // turns the microphone's sound into that; made with the first piece, whose format it takes
+    private let sound: AsyncStream<AnalyzerInput>
+    private let transcriber: SpeechTranscriber
+    private let update: MicrophoneSession.Update
+    private let converter: SpeechBuffers
+    private let failed: MicrophoneSession.Failure
     private let feed: AsyncStream<AnalyzerInput>.Continuation
     private let lock = NSLock()   // the microphone's thread converts sound; stopping flushes from another thread
     private var reading: Task<Void, Never>?
+    private var starting: Task<Void, Never>?
+    private var failure: Error?
+    private var closing = false
+    private var cancelled = false
     private var fed = false       // true once any sound has reached the engine
 
     /// The language to listen for and the sound format the engine wants. Looked up once per launch.
@@ -28,85 +35,113 @@ final class Recognizer: MicrophoneRecognizer, @unchecked Sendable {
         return (locale, format)
     }
 
-    /// Starts listening for text at once. `update` is called with every new piece of text.
-    init(locale: Locale, format: AVAudioFormat, update: @escaping @MainActor @Sendable (_ text: String, _ final: Bool) -> Void) {
+    /// Prepare the decoder while the microphone opens. Start its tasks when the first PCM is queued.
+    init(locale: Locale, format: AVAudioFormat, update: @escaping MicrophoneSession.Update, failed: @escaping MicrophoneSession.Failure) {
         // "Fast results" makes the engine report about every second instead of every four,
         // at no measured cost in accuracy. "Volatile" adds its guesses before it has settled.
-        let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
+        transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
         // "Lingering" keeps the model loaded for a while after use, so the next dictation is ready in a few milliseconds.
         analyzer = SpeechAnalyzer(modules: [transcriber], options: .init(priority: .userInitiated, modelRetention: .lingering))
-        self.format = format
-        let (sound, feed) = AsyncStream<AnalyzerInput>.makeStream()
+        converter = SpeechBuffers(format: format)
+        self.failed = failed
+        self.update = update
+        let (sound, feed) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingOldest(100))
         self.feed = feed
-        // A failure is written to the Mac's log; a cancel is only `finish` calling the engine off.
-        reading = Task {
+        self.sound = sound
+    }
+
+    private func startListening() {
+        // A decoder failure closes the feed immediately and is reported through the same path as a local model.
+        reading = Task { [weak self, transcriber, update] in
             do { for try await result in transcriber.results { await update(String(result.text.characters), result.isFinal) } } catch {
-                if !(error is CancellationError) { Log.failed(.dictation, "the speech engine failed while listening", error: error) }
+                self?.record(error, message: "the speech engine failed while listening")
             }
         }
-        Task { [analyzer] in
+        starting = Task { [weak self, analyzer, sound] in
             do { try await analyzer.start(inputSequence: sound) } catch {
-                if !(error is CancellationError) { Log.failed(.dictation, "the speech engine would not start", error: error) }
+                self?.record(error, message: "the speech engine would not start")
             }
         }
     }
 
     /// The next piece of sound from the microphone. Called on the microphone's thread.
     func hear(_ sound: AVAudioPCMBuffer) {
-        lock.withLock { convert(sound) }
-    }
-
-    /// No more sound is coming. Returns once the last words have been recognised.
-    func finish() async {
-        // Stopped before any sound arrived (a quick double press): the engine never closes its results
-        // by itself then, and waiting for them would leave dictation stuck. Call it off instead.
-        guard lock.withLock({ fed }) else {
-            lock.withLock { feed.finish() }
-            await analyzer.cancelAndFinishNow()
-            reading?.cancel()
-            await reading?.value
-            return
-        }
-        lock.withLock {
-            convert(nil)   // the last few samples the converter still holds
-            feed.finish()
-        }
-        let timeout = Task { [analyzer, reading] in
-            try? await Task.sleep(for: .seconds(3))
-            guard !Task.isCancelled else { return }
-            await analyzer.cancelAndFinishNow()
-            reading?.cancel()
-        }
-        do { try await analyzer.finalizeAndFinishThroughEndOfInput() } catch {
-            Log.failed(.dictation, "the speech engine would not finish", error: error)
-            reading?.cancel()   // it never got going: do not wait for text that will not come
-        }
-        timeout.cancel()
-        await reading?.value
-    }
-
-    func cancel() {
-        lock.withLock { feed.finish() }
-        reading?.cancel()
-        Task { await analyzer.cancelAndFinishNow() }
-    }
-
-    /// Hands `sound` to the engine in its own format, a tenth of a second a piece. The converter holds back the last few
-    /// samples of each piece, to join them smoothly to the next; nil, at the end, hands over those too. Called with `lock` held.
-    /// (Speech's own AnalyzerInputConverter gives the very same samples, but only from macOS 27 on.)
-    private func convert(_ sound: AVAudioPCMBuffer?) {
-        if let sound, converter?.inputFormat != sound.format { converter = AVAudioConverter(from: sound.format, to: format) }
-        guard let converter else { return }
-        var given = false, status = AVAudioConverterOutputStatus.haveData
-        // A piece the converter filled to the brim may not be all it has: then another piece follows.
-        while status == .haveData, let piece = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(format.sampleRate / 10)) {
-            status = converter.convert(to: piece, error: nil) { _, next in
-                guard let sound, !given else { next.pointee = sound == nil ? .endOfStream : .noDataNow; return nil }
-                given = true
-                next.pointee = .haveData
-                return sound
+        do {
+            try lock.withLock {
+                guard !closing, failure == nil else { return }
+                try convert(sound)
             }
-            if piece.frameLength > 0 { feed.yield(AnalyzerInput(buffer: piece)); fed = true }
+        } catch { record(error, message: "the microphone audio could not be converted") }
+    }
+
+    private func record(_ error: Error, message: StaticString) {
+        guard !(error is CancellationError) else { return }
+        let notify = lock.withLock { () -> Bool in
+            guard failure == nil, !cancelled else { return false }
+            failure = error
+            feed.finish()
+            return !closing
+        }
+        if notify {
+            Log.failed(.dictation, message, error: error)
+            Task { @MainActor [failed] in failed(error) }
+        }
+    }
+
+    func finish() async throws {
+        let finalize = lock.withLock { () -> Bool in
+            closing = true
+            defer { feed.finish() }
+            guard fed, failure == nil, !cancelled else { return false }
+            do { try convert(nil); return true }
+            catch { failure = error; return false }
+        }
+        if finalize {
+            // Keep the deadline in effect while awaiting the final text as well as the analyzer.
+            let timeout = Task { [weak self, analyzer, reading] in
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                self?.record(Scribe.Failure.said("Speech engine timed out"), message: "the speech engine timed out while finishing")
+                reading?.cancel()
+                await analyzer.cancelAndFinishNow()
+            }
+            defer { timeout.cancel() }
+            do { try await analyzer.finalizeAndFinishThroughEndOfInput() } catch {
+                record(error, message: "the speech engine would not finish")
+                reading?.cancel()
+            }
+            await reading?.value
+        } else if starting != nil {
+            // Once the analyzer has received input, cancel a failed stream and release its reader.
+            starting?.cancel()
+            reading?.cancel()
+            await analyzer.cancelAndFinishNow()
+            await reading?.value
+        }
+        if let error = lock.withLock({ failure }) { throw error }
+    }
+
+    @discardableResult func cancel() -> Task<Void, Never> {
+        lock.withLock { cancelled = true; closing = true; feed.finish() }
+        starting?.cancel()
+        reading?.cancel()
+        return Task { [analyzer, starting, reading] in
+            guard starting != nil else { return }
+            await analyzer.cancelAndFinishNow()
+            await starting?.value
+            await reading?.value
+        }
+    }
+
+    /// The same converter used by file models flushes its previous input format before a device switch.
+    private func convert(_ buffer: AVAudioPCMBuffer?) throws {
+        try converter.convert(buffer) { piece in
+            switch feed.yield(AnalyzerInput(buffer: piece)) {
+            case .enqueued:
+                if !fed { fed = true; startListening() }
+            case .dropped: throw Scribe.Failure.said("Speech engine fell behind")
+            case .terminated: throw Scribe.Failure.said("Speech engine stopped listening")
+            @unknown default: throw CocoaError(.featureUnsupported)
+            }
         }
     }
 }

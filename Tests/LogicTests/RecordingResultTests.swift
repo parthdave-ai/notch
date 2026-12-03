@@ -71,4 +71,39 @@ import Testing
         #expect(result.compressed?.file == output)
         #expect(result.dismissAfter == 6 && result.countdownID == 2)
     }
+
+    @Test func quitDrainsDismissedExportsAndCanceledEncodersAndRejectsNewWork() async throws {
+        let files = RecordingFileWork()
+        let dismissed = RecordingResult(files: files), next = RecordingResult(files: files)
+        let (barrier, release) = AsyncStream.makeStream(of: Bool.self)
+        dismissed.compress({ _ in
+            await Task.detached { for await _ in barrier { break } }.value
+            return nil
+        }, failed: { _ in Issue.record("Unexpected failure") })
+        dismissed.cancelCompression()
+        #expect(!dismissed.busy && files.hasPending)
+
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appending(path: UUID().uuidString)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: dir) }
+        let clip = dir.appending(path: "clip.mp4"), copy = dir.appending(path: "export.mp4")
+        let data = Data([2, 4, 6])
+        try data.write(to: clip)
+        next.saveCopy(from: clip, to: copy)
+        #expect(next.busy)
+
+        let lateCopy = dir.appending(path: "late.mp4")
+        await files.finishForQuit {
+            #expect(files.hasPending)
+            dismissed.compress({ _ in Issue.record("Started a new encoder during quit"); return nil }, failed: { _ in })
+            dismissed.saveCopy(from: clip, to: lateCopy)
+            #expect(!dismissed.busy)
+            release.yield(true)
+            release.finish()
+        }
+        #expect(!files.hasPending && !next.busy)
+        #expect(try Data(contentsOf: copy) == data)
+        #expect(!fm.fileExists(atPath: lateCopy.path))
+    }
 }

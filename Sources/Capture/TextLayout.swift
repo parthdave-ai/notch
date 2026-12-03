@@ -42,12 +42,18 @@ func readingShares(spotted: [(letters: Int, box: CGRect)], recognised: [Run]) ->
 
 /// One line as text. Each run is placed at its column, measured in that run's own letter width from `edge`,
 /// so code keeps its indentation and tables their gaps.
-func text(of line: [Run], from edge: CGFloat) -> String {
+func text(of line: [Run], from edge: CGFloat, pixelWidth: Int) -> String {
     var out = ""
-    for run in line {
-        let column = Int(((run.box.minX - edge) / (run.box.width / CGFloat(run.text.count))).rounded())
-        let gap = out.isEmpty ? (column < 2 ? 0 : column) : max(column - out.count, 1)   // under 2 is measuring noise
+    var length = 0
+    for run in line where !run.text.isEmpty {
+        let count = run.text.count
+        let estimated = ((run.box.minX - edge) / run.box.width * CGFloat(count)).rounded()
+        // A degenerate Vision box cannot justify more columns than there are horizontal pixels.
+        // Keep the recognised words even when their geometry cannot supply indentation.
+        let column = estimated >= 0 && estimated <= CGFloat(pixelWidth) ? Int(exactly: estimated) ?? 0 : 0
+        let gap = out.isEmpty ? (column < 2 ? 0 : column) : max(column - length, 1)
         out += String(repeating: " ", count: gap) + run.text
+        length += gap + count
     }
     return out
 }
@@ -77,6 +83,8 @@ func columns(in lines: [[Run]], from: Int) -> (end: Int, gutter: ClosedRange<CGF
         return all.filter { $0.isLetter || $0 == " " }.count * 10 >= all.count * 9 && all.split(separator: " ").count >= side.count * 3
     }
     let runs = lines[from..<end].joined()
+    // Vision boxes can overlap. A third run crossing the apparent gap would be omitted from both columns.
+    guard runs.allSatisfy({ $0.box.maxX <= gutter.lowerBound || $0.box.minX >= gutter.upperBound }) else { return nil }
     return split >= 3 && prose(runs.filter { $0.box.maxX <= gutter.lowerBound }) && prose(runs.filter { $0.box.minX >= gutter.upperBound }) ? (end, gutter) : nil
 }
 

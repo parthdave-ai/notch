@@ -9,6 +9,10 @@ fi
 app=$1
 output=$2
 case $output in *.dmg) ;; *) echo "The output must end in .dmg" >&2; exit 2 ;; esac
+if [ -L "$output" ] || { [ -e "$output" ] && [ ! -f "$output" ]; }; then
+    echo "Unexpected disk image destination: $output" >&2
+    exit 1
+fi
 name=$(plutil -extract CFBundleName raw "$app/Contents/Info.plist")
 codesign --verify --strict --deep "$app"
 

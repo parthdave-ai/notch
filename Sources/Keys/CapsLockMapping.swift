@@ -7,9 +7,12 @@ enum CapsLockMapping {
     static let caps = 0x7_0000_0039
     static let hyper = [source: caps, kIOHIDKeyboardModifierMappingDstKey: 0x7_0000_006D]
 
-    static func enabling(in map: Map) -> (updated: Map, original: Map)? {
+    static func enabling(in map: Map, saved: Map? = nil) -> (updated: Map, original: Map)? {
         guard !map.contains(hyper) else { return nil }
-        return (map.filter { $0[source] != caps } + [hyper], map.filter { $0[source] == caps })
+        let current = map.filter { $0[source] == caps }
+        // A wake or HID reset can clear the live remap while this keyboard is still owned.
+        // Keep the pre-Hyper binding unless another tool supplied a replacement.
+        return (map.filter { $0[source] != caps } + [hyper], current.isEmpty ? (saved ?? []) : current)
     }
 
     static func restoring(_ original: Map, in map: Map) -> Map? {

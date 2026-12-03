@@ -59,3 +59,31 @@ import Testing
     task.cancel()
     await #expect(throws: CancellationError.self) { try await task.value }
 }
+
+@Test func transcriptionMixesSimultaneouslyEnabledTracksAndHonorsSingleTracks() {
+    #expect(FileTranscriber.audioMapping(forEnabledTracks: []) == ["-map", "0:a:0"])
+    #expect(FileTranscriber.audioMapping(forEnabledTracks: [1]) == ["-map", "0:a:1"])
+    #expect(FileTranscriber.audioMapping(forEnabledTracks: [0, 2]) == [
+        "-filter_complex", "[0:a:0][0:a:2]amix=inputs=2:duration=longest:dropout_transition=0[voice]", "-map", "[voice]",
+    ])
+}
+
+@Test func cancellingAStuckDecoderLetsTheNextRecordingStart() async throws {
+    let ready = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: ready) }
+    let decoder = Task {
+        try await LocalSpeechProcess().run(URL(filePath: "/bin/sh"),
+            ["-c", #"trap '' TERM; echo ready > "$1"; exec /bin/sleep 7"#, "decoder", ready.path], failure: "fixture")
+    }
+    defer { decoder.cancel() }
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !FileManager.default.fileExists(atPath: ready.path), ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(FileManager.default.fileExists(atPath: ready.path))
+    let stopped = ContinuousClock.now
+    decoder.cancel()
+    await #expect(throws: CancellationError.self) { try await decoder.value }
+    #expect(stopped.duration(to: .now) < .seconds(5))
+    try await LocalSpeechProcess().run(URL(filePath: "/usr/bin/true"), [], failure: "retry")
+}

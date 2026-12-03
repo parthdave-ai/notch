@@ -47,6 +47,22 @@ import Testing
     }
 }
 
+@Test func replacingDisablingAndFinishingSnapsRetiresOnlyTheRightWindowRequests() {
+    let pending = WindowRequests()
+    var first: WindowRequests.Request? = pending.begin(80)
+    let otherWindow = pending.begin(81)
+    var newer: WindowRequests.Request? = pending.begin(80)
+    #expect(first?.current == false && newer?.current == true && otherWindow.current)
+    first = nil
+    #expect(pending.contains(80))
+    newer = nil
+    #expect(!pending.contains(80) && otherWindow.current)
+    pending.cancelAll()
+    #expect(!otherWindow.current && !pending.contains(81))
+    let restarted = pending.begin(81)
+    #expect(restarted.current && !otherWindow.current)
+}
+
 /// A window as wide as the screen, from `top` down, `height` tall.
 func across(_ top: CGFloat, _ height: CGFloat) -> CGRect { CGRect(x: 0, y: top, width: 1512, height: height) }
 
@@ -225,6 +241,19 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
     #expect(WindowList.target(at: point, on: screen, fullScreen: false, in: [systemOverlay, note], ownApp: 99, cursorLevel: 100)?.number == 42)
 }
 
+@Test func anApplicationsScreenWideFloatingWindowProtectsWindowsUnderneathIt() {
+    let screen = across(0, 982)
+    let overlay = WindowList.Entry(layer: 20, app: 11, owner: "Presentation", number: 11, frame: screen, seen: true)
+    let underlying = WindowList.Entry(layer: 0, app: 10, owner: "Notes", number: 42, frame: screen, seen: true)
+    for ownApp in [pid_t(99), overlay.app] { // another app's overlay or Notch's own selection
+        for fullscreen in [false, true] {
+            let target = WindowList.target(at: CGPoint(x: 400, y: 18), on: screen, fullScreen: fullscreen,
+                                           in: [overlay, underlying], ownApp: ownApp, cursorLevel: 100)
+            #expect(target == nil)
+        }
+    }
+}
+
 @Test func quickFullScreenFollowUpUsesOnlyTheOriginalPointAppAndWindow() {
     let window = Target(app: 10, number: 42, frame: across(300, 600), fullScreen: false)
     let button = CGPoint(x: 52, y: 318)
@@ -317,12 +346,24 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
     #expect(gesture.destination(.fill, current: destination, dx: 0, dy: -30, time: 2.7) == .fill)
 }
 
+@Test func slowUninterruptedMotionStaysOnTheDesktopUntilAnActualPause() {
+    var gesture = FullScreenSwipe()
+    var placed = gesture.destination(.fill, current: nil, dx: 0, dy: -24, time: 1)
+    for n in 1...40 {
+        placed = gesture.destination(.fill, current: placed, dx: 0, dy: -1, time: 1 + Double(n) * 0.03)
+    }
+    #expect(placed == .fill)
+    // A real pause may have no intervening zero-delta samples.
+    #expect(gesture.destination(.fill, current: placed, dx: 0, dy: -20, time: 2.4) == .full)
+}
+
 @Test func desktopSnapOutlinesLeavePlayerInteriorsClear() {
     let room = CGRect(x: -1729, y: -307, width: 1729, height: 981)
     for place in Place.allCases {
         let outline = place.frame(in: room)
-        let interior = outline.insetBy(dx: 8, dy: 8)
-        let strips = SnapEdge.allCases.map { $0.frame(in: outline) }
+        let radius = SnapAppearance.radius(for: place, sourceIsFullScreen: false, desktopRadius: 24)
+        let interior = outline.insetBy(dx: 2 * radius + SnapAppearance.keylineWidth, dy: 8)
+        let strips = SnapEdge.allCases.map { $0.frame(in: outline, radius: radius) }
         for (index, strip) in strips.enumerated() {
             #expect(outline.contains(strip))
             #expect(strip.intersection(interior).isEmpty)
@@ -330,5 +371,18 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
         }
         let area = strips.reduce(CGFloat.zero) { $0 + $1.width * $1.height }
         #expect(area < outline.width * outline.height * 0.08)
+    }
+}
+
+@Test func snapCornersFollowTheSourceAndDestination() {
+    for radius: CGFloat in [0, 8, 16, 26] {
+        for place in [Place.left, .right, .topLeft, .topRight, .lowLeft, .lowRight, .fill] {
+            #expect(SnapAppearance.radius(for: place, sourceIsFullScreen: false, desktopRadius: radius) == radius)
+            #expect(SnapAppearance.radius(for: place, sourceIsFullScreen: true, desktopRadius: radius) == radius)
+        }
+        #expect(SnapAppearance.radius(for: .full, sourceIsFullScreen: false, desktopRadius: radius) == 0)
+        #expect(SnapAppearance.radius(for: .close, sourceIsFullScreen: true, desktopRadius: radius) == 0)
+        #expect(SnapAppearance.radius(for: nil, sourceIsFullScreen: true, desktopRadius: radius) == 0)
+        #expect(SnapAppearance.radius(for: .close, sourceIsFullScreen: false, desktopRadius: radius) == radius)
     }
 }

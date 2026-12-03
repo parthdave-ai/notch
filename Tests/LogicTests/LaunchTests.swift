@@ -1,3 +1,4 @@
+import AppKit
 import Testing
 @testable import Logic
 
@@ -12,4 +13,14 @@ import Testing
 @Test func theWarmHelperWaitsWhileTextIsOff() {
     #expect(!Launch.shouldWarm(textOn: false, warmedFor: nil, build: "26B131"))
     #expect(!Launch.shouldWarm(textOn: false, warmedFor: "26B131", build: "26C5023a"))
+}
+
+@Test func overlappingLaunchesYieldToOneGUIProcessAndIgnoreTheOCRHelper() {
+    let first = Date(timeIntervalSince1970: 1), next = first.addingTimeInterval(1)
+    #expect(Launch.shouldYield(to: 200, policy: .accessory, launched: first, currentPID: 100, currentLaunch: next))
+    #expect(!Launch.shouldYield(to: 100, policy: .accessory, launched: next, currentPID: 200, currentLaunch: first))
+    #expect(!Launch.shouldYield(to: 10, policy: .prohibited, launched: first, currentPID: 200, currentLaunch: next))
+    #expect(Launch.shouldYield(to: 100, policy: .accessory, launched: next, currentPID: 200, currentLaunch: next))
+    #expect(!Launch.shouldYield(to: 200, policy: .accessory, launched: next, currentPID: 100, currentLaunch: next))
+    #expect(!Launch.shouldYield(to: 100, policy: .accessory, launched: next, currentPID: 100, currentLaunch: next))
 }

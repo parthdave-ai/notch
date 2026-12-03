@@ -13,7 +13,7 @@ struct RecordingMicrophone {
 
     var mayBeInUse: Bool { unknownActivity || unidentifiedInput || !activeIDs.isEmpty }
 
-    /// Called only for an explicit MIC choice. If macOS doesn't expose process usage, that choice
+    /// While MIC is enabled, if macOS doesn't expose process usage, capture
     /// uses the default input. An observed busy input must resolve to a device we can actually share.
     var deviceID: String? {
         if activeIDs.isEmpty && !unidentifiedInput { return defaultID.flatMap { availableIDs.contains($0) ? $0 : nil } }

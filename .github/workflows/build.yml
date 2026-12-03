@@ -23,18 +23,17 @@ jobs:
     # xcode-27: macOS 27 on Apple silicon, with Xcode 27 and the macOS 27 SDK. Free for public repositories.
     # Not macos-latest: that is macOS 26 with Xcode 26 (SDKs up to 26.5), and the app needs the macOS 27 SDK.
     # It calls macOS 27 APIs behind #available; those must be in the SDK even when the target is macOS 26.
-    # UNVERIFIED until the first run: this label and the Xcode path below come from GitHub's runner-images
-    # README, for its 12 Nov 2026 image; no workflow has run on them yet. "Pick Xcode" fails with what the runner has.
     runs-on: xcode-27
     timeout-minutes: 30
     env:
-      XCODE: /Applications/Xcode_27.2.app   # the Xcode the app is built with (UNVERIFIED: see above)
+      XCODE: /Applications/Xcode_27.2.app   # the Xcode the app is built with
       MIN_SDK: 27                           # the oldest macOS SDK that builds the app
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0   # build.sh derives CFBundleVersion from the full commit count
 
       - name: Pick Xcode, check the SDK
         run: |
@@ -54,7 +53,7 @@ jobs:
           swiftc --version
           echo "macOS SDK $sdk"
 
-      - name: House rules (no network code)
+      - name: House rules (offline feature code)
         run: scripts/rules.sh
 
       - name: Build (no warnings)
@@ -65,7 +64,7 @@ jobs:
             exit 1
           fi
 
-      - name: No network code in the built app
+      - name: No network calls in the main executable
         run: |
           shopt -s nullglob
           apps=(./*.app)
@@ -82,3 +81,17 @@ jobs:
             exit 1
           fi
           ./test.sh
+
+      - name: Application lifecycle and video compression
+        run: ./scripts/test-app.sh --headless
+
+      - name: Signed GitHub updates
+        run: ./scripts/test-updates.sh
+
+      - name: Installer and release recovery
+        run: sh Tests/DistributionTests.sh Notch.app
+
+      - name: Website scripts and playback
+        run: |
+          for script in Website/*.js Website/segments/*.js; do node --check "$script"; done
+          node --test Tests/WebsiteTests.mjs

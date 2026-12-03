@@ -27,3 +27,10 @@ import Testing
     #expect(spellOrdinals("the 4th time", after: nil) == "the 4th time")
     #expect(spellOrdinals("21st", after: nil) == "21st")
 }
+
+@Test func dateAndSpacingSurviveSpeechResultBoundaries() {
+    #expect(spellOrdinals("  1st.", after: "h", previousWord: "March") == "  1st.")
+    #expect(spellOrdinals("May\t\t2nd", after: nil) == "May\t\t2nd")
+    #expect(spellOrdinals("Done.\n2nd try", after: nil) == "Done.\nSecond try")
+    #expect(spellOrdinals("the 1st meeting May held", after: nil) == "the first meeting May held")
+}

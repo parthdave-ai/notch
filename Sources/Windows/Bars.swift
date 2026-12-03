@@ -130,10 +130,7 @@ enum Bars {
 
     private static func findWindow(in root: AXUIElement, for target: Target, by deadline: Double) -> AXUIElement? {
         let candidates = root.value(kAXWindowsAttribute) as? [AXUIElement] ?? []
-        if let match = target.window(in: candidates, limit: timeout, by: deadline) { return match }
-        guard (candidates.isEmpty || target.fullScreen), CACurrentMediaTime() < deadline else { return nil }
-        let front = root.values([kAXMainWindowAttribute, kAXFocusedWindowAttribute]).compactMap(asElement)
-        return target.window(in: front, limit: timeout, by: deadline)
+        return target.window(in: root, among: candidates, limit: timeout, by: deadline)
     }
 
     private static func hasFullScreenWindow(in root: AXUIElement, for target: Target, by deadline: Double) -> Bool {

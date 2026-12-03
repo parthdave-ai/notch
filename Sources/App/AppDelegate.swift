@@ -4,9 +4,12 @@ import SwiftUI
 /// Settings is Notch's only ordinary window; without a menu bar, ⌘W and ⌘Q are handled directly here.
 private final class SettingsWindow: NSWindow {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
-            if event.charactersIgnoringModifiers == "w" { performClose(nil); return true }
-            if event.charactersIgnoringModifiers == "q" { NSApp.terminate(nil); return true }
+        if event.modifierFlags.intersection([.command, .option, .control, .shift, .function]) == .command {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "w": performClose(nil); return true
+            case "q": NSApp.terminate(nil); return true
+            default: break
+            }
         }
         return super.performKeyEquivalent(with: event)
     }
@@ -18,15 +21,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let dictation = Dictation()
     let transcribe = Transcribe()
     let shrink = Shrink()
+    @MainActor private lazy var updates = AppUpdates()
     let hover = NotchHover()
     let panel = NSPanel(floating: .zero, level: .statusBar)   // above the menu bar
     private var welcome: NSPanel?   // the card shown at the first launch, until its key is pressed
     private var placedNotch: CGSize?
     private var settingsWindow: NSWindow?
     private var previousApp: NSRunningApplication?   // last active app outside Notch, restored when Settings closes
+    private var waitingToQuit = false
 
     func applicationDidFinishLaunching(_: Notification) {
-        Prefs.register()   // the value each setting has until it is changed, in place before anything reads one
+        updates.start { [weak self] in
+            guard let self else { return false }
+            return !self.waitingToQuit && !self.tools.busy && !self.tools.working && !Card.hasPendingFileWork && !Card.isBusy
+                && !self.dictation.usingInput && !self.transcribe.isRunning && !self.shrink.isRunning && self.shrink.asking == nil
+        }
         Sound.prepare()
         remember(NSWorkspace.shared.frontmostApplication)
         if !UserDefaults.standard.bool(forKey: Prefs.welcomed) { welcome = welcomeCard() }   // the first launch; place() puts it up
@@ -53,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         // Control-Option-S, T, R and D work from any app.
-        Hotkeys.actions = ["SHOT": { [tools] in tools.run(.shot) }, "TEXT": { [tools] in tools.run(.text) }, "REC": { [tools] in tools.run(.rec) },
+        Hotkeys.actions = ["SHOT": { [tools] in tools.run(.shot) }, "TEXT": { [tools] in tools.run(.text) }, "REC": { [tools] in tools.run(.rec, fromShortcut: true) },
                            "DICT": { [dictation] in dictation.toggle() }]
         Hotkeys.apply()
         dictation.say = { [tools] line in tools.say(line) }
@@ -73,7 +82,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Caps Lock and the Mac's sound go back to how they were, a tap on that sound is taken down, and a transcription
     /// or compression under way is stopped.
     func applicationWillTerminate(_: Notification) {
+        updates.stop()
         dictation.shutdown()
+        Clipboard.relinquish()
         Hyper.stop()
         Swipe.stop()
         Quiet.end()
@@ -82,18 +93,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shrink.stop()
     }
 
-    /// Quitting while a recording is running or being saved finishes the file first; a cut-off file would not play.
+    /// Let output writers finish and canceled decoders clean up their files before AppKit exits.
     func applicationShouldTerminate(_: NSApplication) -> NSApplication.TerminateReply {
-        guard tools.working else { return .terminateNow }
+        if waitingToQuit { return .terminateLater }
+        guard tools.working || Card.hasPendingFileWork || transcribe.isRunning || shrink.isRunning || dictation.needsShutdownWait else { return .terminateNow }
+        waitingToQuit = true
         Task {
-            await tools.stop()
+            async let capture: Void = tools.finishForQuit()
+            async let card: Void = Card.finishForQuit()
+            async let transcription: Void = transcribe.stopAndWait()
+            async let compression: Void = shrink.stopAndWait()
+            async let speech: Void = dictation.shutdownAndWait()
+            _ = await (capture, card, transcription, compression, speech)
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
     }
 
     /// Builds the Settings window on first use.
-    private func makeSettings() -> NSWindow {
+    @MainActor private func makeSettings() -> NSWindow {
         if let settingsWindow { return settingsWindow }
         let window = SettingsWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "\(AppInfo.name) Settings"
@@ -102,33 +120,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.backgroundColor = .black
         window.appearance = NSAppearance(named: .darkAqua)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: SettingsView(transcribe: transcribe, dictation: dictation))
-        DispatchQueue.main.async { window.center() }   // after the content has given the window its size
+        let content = NSHostingView(rootView: SettingsView(transcribe: transcribe, dictation: dictation, updates: updates))
+        window.contentView = content
+        window.setContentSize(content.fittingSize)
+        window.center()
         settingsWindow = window
         return window
     }
 
     @MainActor func showSettings() {
         remember(NSWorkspace.shared.frontmostApplication)
-        makeSettings().makeKeyAndOrderFront(nil)
+        let window = makeSettings()
         NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
     }
 
     private func remember(_ app: NSRunningApplication?) {
         if let app, app.activationPolicy == .regular, app.processIdentifier != getpid() { previousApp = app }
     }
 
+    /// Settings may stay open behind another app. Only a key window or an active chooser needs our keyboard.
+    @MainActor var holdsKeyboardFocus: Bool {
+        settingsWindow?.isKeyWindow == true || settingsWindow?.attachedSheet?.isKeyWindow == true
+            || NSApp.keyWindow?.contentView is Selection
+            || NSApp.keyWindow?.contentView is FirstClickHost<Card>
+            || transcribe.choosingWeights || Card.pickingDestination || NSApp.modalWindow != nil
+    }
+
     /// A click on the notch can briefly make this accessory the frontmost application.
     @MainActor var dictationRecipient: NSRunningApplication? {
         guard let front = NSWorkspace.shared.frontmostApplication else { return nil }
         if front.processIdentifier != getpid() { return front }
-        guard settingsWindow?.isVisible != true, !transcribe.choosingWeights, !Card.pickingDestination else { return nil }
+        guard !holdsKeyboardFocus else { return nil }
         return previousApp
     }
 
     /// Hands keyboard focus back to the user's frontmost regular app whenever Notch is active without Settings open.
     @MainActor func restoreFocus() {
-        guard NSApp.isActive, settingsWindow?.isVisible != true, !transcribe.choosingWeights, !Card.pickingDestination else { return }
+        guard NSApp.isActive, !holdsKeyboardFocus else { return }
         if let app = previousApp, !app.isTerminated, !app.isHidden, app.activate() { return }
         for window in WindowList.read() where window.layer == 0 && window.seen && window.app != getpid() {
             if let app = NSRunningApplication(processIdentifier: window.app), app.activationPolicy == .regular,

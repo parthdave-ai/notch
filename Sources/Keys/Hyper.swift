@@ -15,6 +15,7 @@ enum Hyper {
     private static var keyboards: IOHIDManager?   // announces keyboards as they connect or disconnect
     private static var observed = false           // sleep, wake, lock and session observers are installed
     private static var state = HyperState()       // only the tap's thread touches this
+    private static let recovery = TapRecovery()
     private static var holdWatch: Timer?          // runs on main thread ONLY while F18 is held, to catch Secure Input transitions
     private static var remapGeneration = 0        // coalesces delayed Bluetooth keyboard remap retries; main thread only
     private static var refused = false            // macOS refused to make the tap: the log says so once, not at every retry; main thread only
@@ -43,6 +44,7 @@ enum Hyper {
             tap = port
             EventTap.run(port) { loop = $0 }
         }
+        guard recovery.start(explicit: ask) else { return "KEYBOARD TAP PAUSED · SWITCH OFF AND ON TO RETRY" }
         onTap { state.reset() }
         EventTap.syncActivity(active: true)
         tap.map { CGEvent.tapEnable(tap: $0, enable: true) }
@@ -70,6 +72,7 @@ enum Hyper {
 
     /// Switches it off and gives Caps Lock back, also when macOS has already switched the tap off by itself.
     static func stop() {
+        recovery.stop()
         remapGeneration += 1
         holdWatch?.invalidate()
         holdWatch = nil
@@ -113,7 +116,21 @@ enum Hyper {
         }
         switch action {
         case .pass:
-            if type == .tapDisabledByUserInput {
+            if type == .tapDisabledByTimeout {
+                switch recovery.timedOut(at: CACurrentMediaTime(), retry: { tap.map { CGEvent.tapEnable(tap: $0, enable: true) } }) {
+                case .ignored: break
+                case .retried:
+                    DispatchQueue.global(qos: .utility).async {
+                        Log.failed(.keys, "macOS switched the keyboard tap off for being slow; it is back on")
+                    }
+                case .tripped:
+                    DispatchQueue.main.async {
+                        guard recovery.tripped else { return }
+                        stop()
+                        Log.failed(.keys, "macOS timed out the keyboard tap repeatedly; switched off to keep the keyboard responsive")
+                    }
+                }
+            } else if type == .tapDisabledByUserInput {
                 DispatchQueue.main.async { if !running, remapped { stop() } }
             }
             return event
@@ -121,18 +138,6 @@ enum Hyper {
             return nil
         case .addHyper:
             event.flags.formUnion([.maskControl, .maskAlternate, .maskShift, .maskCommand])
-            return event
-        case .reenable:
-            tap.map { CGEvent.tapEnable(tap: $0, enable: true) }
-            DispatchQueue.global(qos: .utility).async {
-                Log.failed(.keys, "macOS switched the keyboard tap off for being slow; it is back on")
-            }
-            return event
-        case .tripTimeoutLimit:
-            DispatchQueue.main.async {
-                Hyper.stop()
-                Log.failed(.keys, "macOS timed out the keyboard tap repeatedly; switched off to keep the keyboard responsive")
-            }
             return event
         }
     }
@@ -198,11 +203,12 @@ enum Hyper {
             let map = current as? CapsLockMapping.Map ?? []
             if legacy, map.contains(CapsLockMapping.hyper) { original[id] = [] }
             if change {
-                guard let edit = CapsLockMapping.enabling(in: map) else { continue }
+                let saved = original[id]
+                guard let edit = CapsLockMapping.enabling(in: map, saved: saved) else { continue }
                 original[id] = edit.original
                 defaults.set(original, forKey: Prefs.capsLockMappings)   // save before changing the keyboard
                 if !IOHIDServiceClientSetProperty(keyboard, property, edit.updated as CFArray) {
-                    original.removeValue(forKey: id)
+                    original[id] = saved
                     defaults.set(original, forKey: Prefs.capsLockMappings)
                 }
             } else if let previous = original[id] {

@@ -13,7 +13,7 @@
     <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
     <key>LSUIElement</key><true/>
     <key>CFBundleIconFile</key><string>AppIcon</string>
-    <key>NSMicrophoneUsageDescription</key><string>Notch listens through your microphone while you dictate, and adds it to screen recordings when you switch MIC on there. Nothing is sent anywhere.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Notch listens through your microphone while you dictate, and records your voice with screen recordings while MIC is on. Nothing is sent anywhere.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>Notch turns what you dictate into text on this Mac. Nothing is sent anywhere.</string>
     <key>NSCameraUsageDescription</key><string>Notch shows your camera as a mirror when you press CAM, and puts it in a screen recording only when you switch CAM on there. Nothing is sent anywhere.</string>
     <key>NSAudioCaptureUsageDescription</key><string>Notch hears what the Mac is playing while you dictate with HEAR THE MAC'S SOUND TOO switched on. Nothing is sent anywhere.</string>

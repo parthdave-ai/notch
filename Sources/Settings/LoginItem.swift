@@ -6,17 +6,19 @@ import ServiceManagement
 enum LoginItem {
     static var status: SMAppService.Status { SMAppService.mainApp.status }
 
-    /// Whether macOS opens the app at login now.
-    static var on: Bool { status == .enabled }
+    /// Both a running registration and one awaiting approval can be switched off.
+    static func requested(_ status: SMAppService.Status) -> Bool {
+        status == .enabled || status == .requiresApproval
+    }
 
     static func openSettings() { SMAppService.openSystemSettingsLoginItems() }
 
-    /// Switches it on or off, and says whether it is on afterwards. A copy outside Applications is never added.
-    static func set(_ on: Bool) -> Bool {
+    /// Return macOS's actual state, including a pending approval.
+    static func set(_ on: Bool) -> SMAppService.Status {
         if !on || AppInfo.inApplications {
             do { try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() }
             catch { Log.failed(.settings, "macOS refused to change the login item", error: error) }
         }
-        return self.on
+        return status
     }
 }

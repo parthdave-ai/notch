@@ -22,6 +22,23 @@ enum PrivateCalls {
     /// What kind of Space it is: 0 an ordinary desktop, 4 full screen. Without it: not full screen.
     static let spaceKind: (@convention(c) (Int32, UInt64) -> Int32)? = find("CGSSpaceGetType")
 
+    // Read the compositor's corner geometry for one snap target. Older systems can omit this
+    // metadata, in which case the preview uses the standard AppKit desktop window radius.
+    private static let windowQuery: (@convention(c) (Int32, CFArray, Int32) -> Unmanaged<CFTypeRef>?)? = find("SLSWindowQueryWindows")
+    private static let queryWindows: (@convention(c) (CFTypeRef) -> Unmanaged<CFTypeRef>?)? = find("SLSWindowQueryResultCopyWindows")
+    private static let nextWindow: (@convention(c) (CFTypeRef) -> Bool)? = find("SLSWindowIteratorAdvance")
+    private static let resolvedCorners: (@convention(c) (CFTypeRef) -> Unmanaged<CFTypeRef>?)? = find("SLSWindowIteratorGetResolvedCornerRadii")
+
+    static func cornerRadius(of number: CGWindowID) -> CGFloat? {
+        guard let connection, let windowQuery, let queryWindows, let nextWindow, let resolvedCorners,
+              let query = windowQuery(connection(), [NSNumber(value: number)] as CFArray, 1)?.takeRetainedValue(),
+              let iterator = queryWindows(query)?.takeRetainedValue(), nextWindow(iterator),
+              let values = resolvedCorners(iterator)?.takeRetainedValue() as? [NSNumber], values.count == 4,
+              let first = values.first, values.allSatisfy({ $0 == first }),
+              first.doubleValue.isFinite, first.doubleValue >= 0 else { return nil }
+        return CGFloat(first.doubleValue)
+    }
+
     // Accessibility, as Rectangle, yabai, AeroSpace and AltTab use it (Windows).
     /// The window server's number for an app's window. Without it: windows are found by their frames.
     static let windowNumber: (@convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError)? = find("_AXUIElementGetWindow")

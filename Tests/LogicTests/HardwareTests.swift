@@ -1,7 +1,27 @@
 import CoreAudio
 import Foundation
+import IOKit.ps
 import Testing
 @testable import Logic
+
+@Test func partialOrOverlappingMenuBarAreasDoNotProduceAPhantomNotch() {
+    #expect(Hardware.notch(width: 1512, left: 660, right: nil, top: 32) == nil)
+    #expect(Hardware.notch(width: 1512, left: 800, right: 800, top: 32) == nil)
+    #expect(Hardware.notch(width: 1512, left: 756, right: 756, top: 32) == nil)
+}
+
+@Test func theBatteryGaugePrefersMacCapacityAndUsesActualChargeState() {
+    let ups: [String: Any] = [kIOPSTypeKey: kIOPSUPSType, kIOPSCurrentCapacityKey: 200.0, kIOPSMaxCapacityKey: 500.0]
+    var laptop: [String: Any] = [kIOPSTypeKey: kIOPSInternalBatteryType, kIOPSCurrentCapacityKey: NSNumber(value: 80),
+                                kIOPSMaxCapacityKey: NSNumber(value: 100), kIOPSPowerSourceStateKey: kIOPSACPowerValue,
+                                kIOPSIsChargingKey: false]
+    #expect(Hardware.battery(in: [ups, laptop])?.level == 80)
+    #expect(Hardware.battery(in: [laptop, ups])?.charging == false)
+    laptop[kIOPSIsChargingKey] = true
+    #expect(Hardware.battery(in: [ups, laptop])?.charging == true)
+    #expect(Hardware.battery(in: [ups])?.level == 40)
+    #expect(Hardware.battery(in: [[:]]) == nil)
+}
 
 // Hardware.swift: the arithmetic and the rules, with the Mac's answers given. Nothing here reads this Mac.
 

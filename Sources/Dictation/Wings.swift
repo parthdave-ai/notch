@@ -40,7 +40,7 @@ struct Wings: View {
                 HStack(spacing: 0) {
                     readout(shown)
                     Rectangle().fill(unlit).frame(width: 0.5)
-                    if dictation.usesLocalModel, words.isEmpty {
+                    if dictation.usesLocalModel, words.isEmpty, dictation.receivingAudio {
                         Text("Listening · text after pauses").foregroundStyle(gray)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Wings.margin)
                     } else { transcript(words, starts: starts, shown: shown).padding(.horizontal, Wings.margin) }
@@ -74,6 +74,8 @@ struct Wings: View {
         VStack(spacing: 1) {
             if hot {
                 Text("STOP").tracking(2).padding(.leading, 2)   // 2pt on the left balances the tracking after the last letter
+            } else if !dictation.receivingAudio {
+                Text("STARTING").foregroundStyle(gray)
             } else {
                 if let started = dictation.started { Text(started, style: .timer).font(mono(17)) }
                 Text("\(shown) WORD\(shown == 1 ? "" : "S")").foregroundStyle(gray)

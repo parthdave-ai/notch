@@ -61,6 +61,18 @@ extension AXUIElement {
 }
 
 extension Target {
+    /// Both hit-testing and the eventual action must resolve the same window. Some apps
+    /// expose only their main or focused window, particularly during a Space transition.
+    func window(in app: AXUIElement, among candidates: [AXUIElement], limit: Float, by deadline: Double = .infinity) -> AXUIElement? {
+        if let match = window(in: candidates, limit: limit, by: deadline) { return match }
+        guard (candidates.isEmpty || fullScreen), CACurrentMediaTime() < deadline else { return nil }
+        let front = app.values([kAXMainWindowAttribute, kAXFocusedWindowAttribute]).compactMap { value -> AXUIElement? in
+            guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+            return (value as! AXUIElement)
+        }
+        return window(in: front, limit: limit, by: deadline)
+    }
+
     /// Prefer an exact WindowServer ID. With an unavailable ID, only an unambiguous frame match is usable.
     func window(in candidates: [AXUIElement], limit: Float, by deadline: Double = .infinity) -> AXUIElement? {
         var fallback: AXUIElement?

@@ -3,6 +3,64 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.31 - 2026-12-03
+
+### Changed
+
+- Quit Notch is pinned to the Settings sidebar on every page. The glass button shows a power symbol and the ⌘Q shortcut.
+
+### Fixed
+
+- Stopping or quitting after microphone startup fails releases playback without trying to open the microphone again.
+
+## 0.10.30 - 2026-12-03
+
+### Added
+
+- Settings → System shows the installed version beside Check for Updates. Automatic Updates checks GitHub daily, downloads signed stable releases and restarts the installed copy when its work is idle. Turn the switch off to check and restart manually.
+
+## 0.10.29 - 2026-12-03
+
+### Fixed
+
+- Screen recordings start with MIC and SOUND enabled and remember explicit changes. Start verifies that microphone samples arrive. The recording strip reports an unavailable input or a microphone that stops delivering samples.
+- Call recordings play both sides through a single stereo audio track. Notch uses the recorded computer audio to reduce delayed speaker pickup in the microphone while preserving simultaneous voices.
+- Canceling an active compression job tears down the reader and writer once, including when both tracks stop together. Dictation waits for the first microphone buffer before starting the speech analyzer, so a failed input can close promptly.
+
+## 0.10.28 - 2026-12-03
+
+### Fixed
+
+- WhatsApp uses the available 480p bitrate budget for longer clips, measures the completed MP4 against its chat size limit and adjusts the retry bitrate using the actual encode. Its 30 fps cap also handles intermediate and variable source frame rates.
+- Best and Balanced measure short video estimates with a full trial encode, including sound. Dropped-file exports now have native regression tests in the headless CI suite for the actual codecs, rotated pictures, frame counts and single- and multi-track audio.
+
+## 0.10.27 - 2026-12-03
+
+### Fixed
+
+- Video compression now selects an AAC bitrate supported by the Mac for the output channel count. Recordings with a measured audio bitrate between encoder settings could previously fail as soon as compression started.
+
+## 0.10.26 - 2026-12-03
+
+### Fixed
+
+- With Mute the Mac enabled, solo dictation silences playback before opening the microphone and skips the audible start cue. The strip shows Starting until the first audio arrives, and Stop works during device discovery.
+- The dotted snap preview follows the target window’s system corner radius, including square windows and native full screen. The practice window and its preview use the same corner shape.
+
+## 0.10.25 - 2026-12-03
+
+### Fixed
+
+- Dictation detects a microphone that stops delivering audio partway through a session. Starting a recording during dictation restores playback, and quitting waits for local decoders to release their private audio files.
+- Pressing Dictate again cancels a pending microphone or speech-model request. Turning Dictate off in Settings stops listening and sends the words heard so far to the clipboard, including in Incognito.
+- The recording strip shows Starting until its writer opens. Cancel works during startup, and Stop responds immediately to a click after a short pause or resume.
+- Screenshots and recordings use the display’s backing scale when ScreenCaptureKit reports no pixel scale. Settings measures its content before centering the window.
+- Fast screenshot drags use the mouse-up position. A newer selection supersedes older OCR work, and a rejected clipboard write now produces a failure message.
+- Quitting waits for accepted screenshots, recordings and recording-card exports. Copies preserve existing files, and canceled compression jobs finish cleaning up before the app exits.
+- The mirror retains its measured hover area. Hiding a tool in Settings closes its active panel. Settings and region selection retain keyboard focus while their controls need it.
+- Keyboard resets preserve the original Caps Lock mapping. Window snapping respects foreground overlays and drops obsolete placement requests after a display, focus or session change.
+- A failed update can restore the running app. The ZIP and disk image are packaged from the same signed build.
+
 ## 0.10.24 - 2026-12-02
 
 ### Fixed

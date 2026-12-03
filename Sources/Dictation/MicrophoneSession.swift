@@ -32,6 +32,7 @@ import AVFoundation
     private var previousCharacter: Character?
     private var closed = false
     private var cancelled = false
+    private var retiredFailure: Error?
     private(set) var changedModel = false
 
     init(update: @escaping Update, failed: @escaping Failure, retiredFailed: @escaping Failure) {
@@ -70,7 +71,7 @@ import AVFoundation
             do { try await part.decoder?.finish() }
             catch {
                 if retiring {
-                    if !Task.isCancelled { retiredFailed(error) }
+                    if !Task.isCancelled { retiredFailure = error; retiredFailed(error) }
                 } else { throw error }
             }
         }
@@ -107,18 +108,20 @@ import AVFoundation
         for task in tasks { try await task.value }
         if cancelled { throw CancellationError() }
         try Task.checkCancellation()
+        if let retiredFailure { throw retiredFailure }
     }
 
-    func cancel() {
+    @discardableResult func cancel() -> Task<Void, Never> {
         cancelled = true
         closed = true
         input.set(nil)
         let abandoned = parts
         parts.removeAll()
-        for part in abandoned {
+        let cleanups = abandoned.compactMap { part in
             part.ended = true
             part.draining?.cancel()
-            part.decoder?.cancel()
+            return part.decoder?.cancel()
         }
+        return Task { for cleanup in cleanups { await cleanup.value } }
     }
 }

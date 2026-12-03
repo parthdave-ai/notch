@@ -71,8 +71,13 @@ enum WindowList {
     static func target(at point: CGPoint, on screen: CGRect, fullScreen: Bool, in list: [Entry], ownApp: pid_t, cursorLevel: Int) -> Target? {
         guard screen.contains(point) else { return nil }
         let windows = list.lazy.filter { $0.seen && $0.layer < cursorLevel }
-        let hit = windows.first {
-            $0.frame.contains(point) && !($0.layer != 0 && ($0.app == ownApp || $0.frame == screen))
+        let hit = windows.first { entry in
+            guard entry.frame.contains(point) else { return false }
+            if entry.layer == 0 { return true }
+            // Notch's full-display selection owns the gesture while picking a capture region.
+            // Its smaller transparent canvases and outlines can overlap an ordinary title bar.
+            if entry.app == ownApp { return entry.frame == screen }
+            return entry.frame != screen || !TitleBar.ignoredOwners.contains(entry.owner)
         }
         func tall(_ entry: Entry) -> Bool { entry.frame.height >= screen.height * 0.85 }
         if fullScreen {

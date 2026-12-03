@@ -46,7 +46,9 @@ struct TranscriptCard: View {
             hairline
             HStack(spacing: 0) {
                 if let text {
-                    CardKey { Clipboard.put(text, incognito: false); say("COPIED " + Transcript.count(words, "WORD")) } label: { name("COPY") }
+                    CardKey {
+                        say(Clipboard.put(text, incognito: false) != nil ? "COPIED " + Transcript.count(words, "WORD") : "COULD NOT COPY TRANSCRIPT")
+                    } label: { name("COPY") }
                     if let first = files.first {
                         CardKey { if !NSWorkspace.shared.open(first) { say("COULD NOT OPEN TRANSCRIPT") } } label: { name("OPEN") }
                     }
@@ -54,16 +56,11 @@ struct TranscriptCard: View {
                 CardKey { NSWorkspace.shared.activateFileViewerSelecting(files) } label: { name("SHOW") }
                 // To the Trash, so they can be put back. Red under the pointer, as on a shot's card.
                 CardKey(fill: red, width: 40, last: true) {
-                    let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0].standardizedFileURL
                     do {
                         for file in files where FileManager.default.fileExists(atPath: file.path) {
                             try FileManager.default.trashItem(at: file, resultingItemURL: nil)
                         }
                     } catch { say("COULD NOT MOVE TRANSCRIPT TO TRASH"); return }
-                    if folder.standardizedFileURL != desktop,
-                       (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.isEmpty == true {
-                        try? FileManager.default.trashItem(at: folder, resultingItemURL: nil)
-                    }
                     leave()
                 } label: { Glyph(name: "X") }
                 .help(files.count == 1 ? "Move transcript to Trash" : "Move transcripts to Trash")

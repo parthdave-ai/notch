@@ -16,6 +16,8 @@ enum MacSound {
     private static var tap = AudioObjectID(kAudioObjectUnknown)       // the tap on everything the Mac plays
     private static var device = AudioObjectID(kAudioObjectUnknown)    // the private device that holds it
     private static var reader: AudioDeviceIOProcID?                   // what Core Audio calls with each piece of sound
+    private static var formatListener: AudioObjectPropertyListenerBlock?
+    private static var reportProblem: (@Sendable (String) -> Void)?
     private static var tapFormat = AudioObjectPropertyAddress(mSelector: kAudioTapPropertyFormat, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     private static let current = OSAllocatedUnfairLock<Backlog?>(initialState: nil)   // the sound waiting for the microphone; nil while the Mac is not heard
 
@@ -23,6 +25,8 @@ enum MacSound {
     /// and the microphone carries on alone.
     static func start(problem: @escaping @Sendable (String) -> Void) {
         queue.async {
+            reportProblem = problem
+            if wanted, reader != nil { return }
             wanted = true
             end()
             guard allowed() != false else { return problem("NEEDS SYSTEM AUDIO") }   // asking now would put macOS's question up in the middle of a call
@@ -33,7 +37,7 @@ enum MacSound {
 
     /// Stops hearing it, and takes the tap and its device down. With `wait`, returns only once they are gone (for quitting).
     static func stop(wait: Bool = false) {
-        let off = { wanted = false; end() }
+        let off = { wanted = false; reportProblem = nil; end() }
         if wait { queue.sync(execute: off) } else { queue.async(execute: off) }
     }
 
@@ -63,7 +67,18 @@ enum MacSound {
         guard sound.mSampleRate > 0, sound.mFormatID == kAudioFormatLinearPCM, sound.mFormatFlags & kAudioFormatFlagIsFloat != 0,
               sound.mBitsPerChannel == 32 else { return kAudioDeviceUnsupportedFormatError }
         // Another output, or AirPods switching to their call mode, can change that rate: then all is made again to match.
-        AudioObjectAddPropertyListenerBlock(tap, &tapFormat, queue, changed)
+        let listeningTap = tap
+        let changed: AudioObjectPropertyListenerBlock = { _, _ in
+            guard wanted, tap == listeningTap else { return }
+            end()
+            let failed = begin()
+            if failed != noErr {
+                end()
+                Log.failed(.dictation, "the Mac's sound could not be heard after its format changed", code: Int(failed))
+                reportProblem?("NO MAC SOUND")
+            }
+        }
+        if AudioObjectAddPropertyListenerBlock(tap, &tapFormat, queue, changed) == noErr { formatListener = changed }
         // The device that holds only the tap: private, so no other app sees it, and gone when Notch quits.
         let composition: [String: Any] = [kAudioAggregateDeviceNameKey: "Notch", kAudioAggregateDeviceUIDKey: UUID().uuidString, kAudioAggregateDeviceIsPrivateKey: 1,
                                           kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: description.uuid.uuidString]]]
@@ -84,14 +99,6 @@ enum MacSound {
         return noErr
     }
 
-    /// The tap's format changed. Runs on `queue`.
-    private static let changed: AudioObjectPropertyListenerBlock = { _, _ in
-        guard wanted else { return }   // stopped meanwhile
-        end()
-        let failed = begin()
-        if failed != noErr { end(); Log.failed(.dictation, "the Mac's sound could not be heard after its format changed", code: Int(failed)) }
-    }
-
     /// Takes down whatever `begin` made, newest first. Does nothing where nothing is there.
     private static func end() {
         current.withLock { $0 = nil }
@@ -105,7 +112,8 @@ enum MacSound {
             device = kAudioObjectUnknown
         }
         if tap != kAudioObjectUnknown {
-            AudioObjectRemovePropertyListenerBlock(tap, &tapFormat, queue, changed)
+            if let formatListener { AudioObjectRemovePropertyListenerBlock(tap, &tapFormat, queue, formatListener) }
+            formatListener = nil
             AudioHardwareDestroyProcessTap(tap)
             tap = kAudioObjectUnknown
         }

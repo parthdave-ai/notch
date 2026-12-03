@@ -5,9 +5,9 @@
 <h1>Notch</h1>
 
 <p><b>Useful tools, right in your MacBook's notch.</b><br>
-Free, open source, and nothing leaves your Mac.</p>
+Free, open source, and your recordings and transcripts stay on your Mac.</p>
 
-<a href="https://whatdoesthefoxsay2u.github.io/notch/"><img src="https://img.shields.io/badge/See_it_in_action-the_Notch_website_%E2%86%92-EF9F27?style=for-the-badge&labelColor=111111" height="38" alt="See it in action: the Notch website"></a>
+<a href="https://parthdave-ai.github.io/notch/"><img src="https://img.shields.io/badge/See_it_in_action-the_Notch_website_%E2%86%92-EF9F27?style=for-the-badge&labelColor=111111" height="38" alt="See it in action: the Notch website"></a>
 
 <a href="https://github.com/parthdave-ai/notch/releases/latest/download/Notch.dmg"><img src="https://img.shields.io/badge/Download_for_Mac-free-ffffff?style=for-the-badge&labelColor=111111&logo=apple&logoColor=white" height="38" alt="Download Notch for Mac as a disk image"></a>
 
@@ -15,7 +15,7 @@ Free, open source, and nothing leaves your Mac.</p>
 
 <br><br>
 
-<a href="https://whatdoesthefoxsay2u.github.io/notch/"><img src="Website/assets/og.png" width="840" alt="A MacBook screen with the Notch panel open under the notch: five live readings above a row of tools"></a>
+<a href="https://parthdave-ai.github.io/notch/"><img src="Website/assets/og.png" width="840" alt="A MacBook screen with the Notch panel open under the notch: five live readings above a row of tools"></a>
 
 </div>
 
@@ -33,19 +33,19 @@ The same app is available as a [ZIP](https://github.com/parthdave-ai/notch/relea
 curl -fsSL https://raw.githubusercontent.com/parthdave-ai/notch/main/install.sh | sh
 ```
 
-Then move the pointer up into the notch.
+Move the pointer up into the notch. From 0.10.30, **Settings → System → Check for Updates** shows the installed version and checks GitHub. Automatic Updates downloads newer signed releases and restarts Notch when it is idle.
 
 ## What's inside
 
 | | |
 |---|---|
-| **[Numbers](https://whatdoesthefoxsay2u.github.io/notch/#numbers)** | Memory, CPU, temperature and battery at a glance. |
-| **[Capture](https://whatdoesthefoxsay2u.github.io/notch/#capture)** | Screenshots, text off the screen, recordings. |
-| **[Dictation](https://whatdoesthefoxsay2u.github.io/notch/#dictation)** | Talk and paste. Choose the speech model from the live dictation strip. |
-| **[Windows](https://whatdoesthefoxsay2u.github.io/notch/#windows)** | Practice a two-finger swipe, then use it on a window’s title bar. |
-| **[Keys](https://whatdoesthefoxsay2u.github.io/notch/#keys)** | Caps Lock becomes a hyper key. |
-| **[Mirror](https://whatdoesthefoxsay2u.github.io/notch/#mirror)** | Your camera, in the notch. |
-| **[Transcribe](https://whatdoesthefoxsay2u.github.io/notch/#transcribe)** | Drop a video, get every word. |
+| **[Numbers](https://parthdave-ai.github.io/notch/#numbers)** | Memory, CPU, temperature and battery at a glance. |
+| **[Capture](https://parthdave-ai.github.io/notch/#capture)** | Screenshots, text off the screen, recordings. |
+| **[Dictation](https://parthdave-ai.github.io/notch/#dictation)** | Talk and paste. Choose the speech model from the live dictation strip. |
+| **[Windows](https://parthdave-ai.github.io/notch/#windows)** | Practice a two-finger swipe, then use it on a window’s title bar. |
+| **[Keys](https://parthdave-ai.github.io/notch/#keys)** | Caps Lock becomes a hyper key. |
+| **[Mirror](https://parthdave-ai.github.io/notch/#mirror)** | Your camera, in the notch. |
+| **[Transcribe](https://parthdave-ai.github.io/notch/#transcribe)** | Drop a video, get every word. |
 
 ## More
 

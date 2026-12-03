@@ -1,28 +1,47 @@
-import AppKit
+import SwiftUI
 
 enum SnapAppearance {
     static let settleDuration = 0.18
-    static let radius: CGFloat = 6
+    // Standard desktop window on supported systems when the target has no readable metadata.
+    static let desktopRadius: CGFloat = 16
+    static let keylineWidth: CGFloat = lineWidth + 1.5
     static let lineWidth: CGFloat = 1.5
     static let dash: [CGFloat] = [5, 3]
     static let fillOpacity = 0.08
 }
 
-/// Frame of each dashed edge in AppKit screen coordinates. The rounded corners fit in the
-/// horizontal strips. The middle of a snapped player never has a Notch window over it.
-enum SnapEdge: CaseIterable {
-    case top, bottom, left, right
+extension SnapAppearance {
+    static func radius(for place: Place?, sourceIsFullScreen: Bool, desktopRadius: CGFloat) -> CGFloat {
+        if place == .full || (sourceIsFullScreen && (place == nil || place == .close)) { return 0 }
+        return desktopRadius
+    }
 
-    func frame(in outline: CGRect) -> CGRect {
-        let depth = min(ceil(SnapAppearance.radius + (SnapAppearance.lineWidth + 1.5) / 2), outline.height / 2)
-        let width = min(ceil(SnapAppearance.lineWidth + 1.5), outline.width / 2)
+    static func outline(in rect: CGRect, radius: CGFloat) -> CGPath {
+        let inset = keylineWidth / 2
+        return RoundedRectangle(cornerRadius: max(0, radius - inset), style: .continuous)
+            .path(in: rect.insetBy(dx: inset, dy: inset)).cgPath
+    }
+}
+
+/// Thin straight edges and small corner tiles keep the center of a snapped player uncovered.
+/// Apple's continuous curve extends beyond its nominal radius before it meets a straight edge.
+enum SnapEdge: CaseIterable {
+    case top, bottom, left, right, topLeft, topRight, bottomLeft, bottomRight
+
+    func frame(in rect: CGRect, radius: CGFloat) -> CGRect {
+        let cap = min(ceil(2 * radius + SnapAppearance.keylineWidth), rect.width / 2, rect.height / 2)
+        let width = min(ceil(SnapAppearance.keylineWidth), cap)
         switch self {
         case .top, .bottom:
-            return CGRect(x: outline.minX, y: self == .top ? outline.maxY - depth : outline.minY,
-                          width: outline.width, height: depth)
+            return CGRect(x: rect.minX + cap, y: self == .top ? rect.maxY - width : rect.minY,
+                          width: rect.width - 2 * cap, height: width)
         case .left, .right:
-            return CGRect(x: self == .right ? outline.maxX - width : outline.minX, y: outline.minY + depth,
-                          width: width, height: max(0, outline.height - 2 * depth))
+            return CGRect(x: self == .right ? rect.maxX - width : rect.minX, y: rect.minY + cap,
+                          width: width, height: rect.height - 2 * cap)
+        case .topLeft, .topRight, .bottomLeft, .bottomRight:
+            return CGRect(x: self == .topRight || self == .bottomRight ? rect.maxX - cap : rect.minX,
+                          y: self == .topLeft || self == .topRight ? rect.maxY - cap : rect.minY,
+                          width: cap, height: cap)
         }
     }
 }

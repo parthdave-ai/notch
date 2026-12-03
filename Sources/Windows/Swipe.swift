@@ -12,7 +12,7 @@ enum Swipe {
     private static var loop: CFRunLoop?
     private static var refused = false
     private static var observed = false
-    private static var timeouts: [Double] = []
+    private static let recovery = TapRecovery()
     private static let replay = DispatchQueue(label: "notch.scroll.replay", qos: .userInteractive)
     // Only the tap's thread touches the swipe state below.
     private static var active = false
@@ -42,9 +42,13 @@ enum Swipe {
     private enum Gesture { case scroll, pinch }
 
     static var running: Bool { tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
+    static var requested: Bool { recovery.requested }
 
     static func start(ask: Bool) -> String? {
-        guard Permissions.trusted(ask: ask), Watchdog.allowed() else { return "NEEDS ACCESSIBILITY PERMISSION" }
+        guard Permissions.trusted(ask: ask), Watchdog.allowed() else {
+            if requested { stop() }
+            return "NEEDS ACCESSIBILITY PERMISSION"
+        }
         if tap == nil {
             guard let port = EventTap.make(CGEventMask(1 << CGEventType.scrollWheel.rawValue | 1 << EventCodes.gesture | 1 << CGEventType.leftMouseDown.rawValue),
                                            callback: { _, type, event, _ in Swipe.route(type, event).map(Unmanaged.passUnretained) }) else {
@@ -55,6 +59,7 @@ enum Swipe {
             tap = port
             EventTap.run(port) { loop = $0 }
         }
+        guard recovery.start(explicit: ask) else { return "SCROLL TAP PAUSED · SWITCH OFF AND ON TO RETRY" }
         onTap { reset() }
         EventTap.syncActivity(active: true)
         tap.map { CGEvent.tapEnable(tap: $0, enable: true) }
@@ -64,7 +69,9 @@ enum Swipe {
     }
 
     static func stop() {
+        recovery.stop()
         tap.map { CGEvent.tapEnable(tap: $0, enable: false) }
+        Windows.cancelPending()
         onTap { reset() }
         Pointer.hide()
         EventTap.syncActivity(active: Hyper.running)
@@ -74,11 +81,15 @@ enum Swipe {
         guard !observed else { return }
         observed = true
         let ws = NSWorkspace.shared.notificationCenter
-        ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
+        func abandonGestures() {
+            Windows.cancelPending()
             onTap { reset() }
         }
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            ws.addObserver(forName: name, object: nil, queue: .main) { _ in abandonGestures() }
+        }
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in
-            onTap { reset() }
+            abandonGestures()
         }
     }
 
@@ -86,20 +97,21 @@ enum Swipe {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             reset()
             if type == .tapDisabledByTimeout {
-                let now = CACurrentMediaTime()
-                timeouts.removeAll { now - $0 > HyperState.timeoutWindow }
-                timeouts.append(now)
-                if timeouts.count <= HyperState.maxTimeouts {
-                    tap.map { CGEvent.tapEnable(tap: $0, enable: true) }
+                switch recovery.timedOut(at: CACurrentMediaTime(), retry: { tap.map { CGEvent.tapEnable(tap: $0, enable: true) } }) {
+                case .ignored: break
+                case .retried:
                     DispatchQueue.global(qos: .utility).async {
                         Log.failed(.windows, "macOS switched the scroll tap off for being slow; it is back on")
                     }
-                } else {
+                case .tripped:
                     DispatchQueue.main.async {
+                        guard recovery.tripped else { return }
                         Swipe.stop()
                         Log.failed(.windows, "macOS timed out the scroll tap repeatedly; switched off to keep input responsive")
                     }
                 }
+            } else {
+                DispatchQueue.main.async { if !running { stop() } }
             }
             return event
         }
@@ -156,7 +168,7 @@ enum Swipe {
         }
         if active, phase == EventCodes.scrollEnded || phase == EventCodes.scrollCancelled {
             active = false; momentum.captured = true
-            finish(phase == EventCodes.scrollEnded ? pick : nil, at: event.location)
+            finish(phase == EventCodes.scrollEnded ? pick : nil)
             return nil
         }
         return event
@@ -261,16 +273,17 @@ enum Swipe {
         }
     }
 
-    private static func finish(_ place: Place?, at pointer: CGPoint) {
+    private static func finish(_ place: Place?) {
         guard let target = window else { return }
         window = nil
-        let lifted = CACurrentMediaTime(), wasShown = shown
-        if place == .full { Bars.remember(target, at: anchor, since: lifted) }
+        let lifted = CACurrentMediaTime(), wasShown = shown, pointer = anchor
+        if place == .full { Bars.remember(target, at: pointer, since: lifted) }
         shown = false
         DispatchQueue.main.async {
+            guard running else { return }
             let display = Windows.displayBounds(at: pointer, fallback: target.frame)
             if let place { Windows.send(target, to: place, pointer: pointer, room: display.room, lifted: lifted) }
-            if wasShown { Pointer.finish(place, source: target.frame, display: display) }
+            if wasShown { Pointer.finish(place, target: target, display: display) }
         }
     }
 
@@ -283,7 +296,7 @@ enum Swipe {
         guard let target = window else { return }
         shown = true
         let point = anchor
-        DispatchQueue.main.async { Pointer.show(place, source: target.frame, at: point) }
+        DispatchQueue.main.async { Pointer.show(place, target: target, at: point) }
     }
 
     private static func move(_ event: CGEvent) {
@@ -338,7 +351,7 @@ enum Swipe {
             }
         } else if phase == .ended || phase == .cancelled {
             pinching = false
-            finish(phase == .ended ? pick : nil, at: event.location)
+            finish(phase == .ended ? pick : nil)
         }
         return nil
     }

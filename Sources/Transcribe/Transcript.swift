@@ -94,6 +94,13 @@ struct Transcript: Decodable, Equatable {
         return (inside ? names : names.suffix(2)).map { $0.uppercased() }.joined(separator: " / ")
     }
 
+    /// Several recordings can come from different playlists or from the Desktop itself.
+    static func batchFolder(for files: [URL]) -> URL? {
+        guard let folder = files.first?.deletingLastPathComponent(),
+              files.allSatisfy({ $0.deletingLastPathComponent() == folder }) else { return nil }
+        return folder
+    }
+
     /// A count as the notch and the card write it: "1 WORD", "2,431 WORDS", "10 FILES". The comma is written here,
     /// so it is the same on every Mac, whatever its region.
     static func count(_ number: Int, _ unit: String) -> String {

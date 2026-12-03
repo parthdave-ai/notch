@@ -1,6 +1,30 @@
 import Foundation
 import Observation
 
+/// The app must finish accepted exports even if their result cards have already disappeared.
+@MainActor final class RecordingFileWork {
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+    private(set) var finishingForQuit = false
+    var hasPending: Bool { !tasks.isEmpty }
+
+    @discardableResult func start(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
+        guard !finishingForQuit else { return nil }
+        let id = UUID()
+        let task = Task {
+            defer { tasks.removeValue(forKey: id) }
+            await work()
+        }
+        tasks[id] = task
+        return task
+    }
+
+    func finishForQuit(dismiss: () -> Void = {}) async {
+        finishingForQuit = true
+        dismiss()
+        for task in Array(tasks.values) { await task.value }
+    }
+}
+
 /// One recording's actions own their work even if its notification has been dismissed or replaced.
 @MainActor @Observable final class RecordingResult {
     typealias Copy = (file: URL, bytes: Int)
@@ -16,6 +40,11 @@ import Observation
     var saving = false
     private(set) var job: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
+    private let files: RecordingFileWork
+
+    init(files: RecordingFileWork) { self.files = files }
+
+    convenience init() { self.init(files: RecordingFileWork()) }
 
     var busy: Bool { job != nil || saving }
     // Only a live operation holds the notification. An open menu gives extra reading time.
@@ -31,7 +60,7 @@ import Observation
     }
 
     func compress(_ encode: @escaping (@escaping Progress) async throws -> Copy?, failed: @escaping (Error) -> Void) {
-        guard !busy, compressed == nil else { return }
+        guard !files.finishingForQuit, !busy, compressed == nil else { return }
         notice = nil
         pasteHint = false
         more = false
@@ -39,7 +68,7 @@ import Observation
         began = Date()
         generation += 1
         let number = generation
-        job = Task {
+        job = files.start {
             let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Compressing recording")
             defer { ProcessInfo.processInfo.endActivity(activity) }
             do {
@@ -47,15 +76,28 @@ import Observation
                     guard self.generation == number, value.isFinite else { return }
                     self.fraction = min(max(value, 0), 1)
                 }
-                guard generation == number else { return }
-                compressed = copy
-                feedback(copy == nil ? "No smaller copy made" : "Smaller copy ready")
+                guard self.generation == number else { return }
+                self.compressed = copy
+                self.feedback(copy == nil ? "No smaller copy made" : "Smaller copy ready")
             } catch {
-                guard generation == number else { return }
-                feedback("Compression failed")
+                guard self.generation == number else { return }
+                self.feedback("Compression failed")
                 failed(error)
             }
-            job = nil
+            self.job = nil
+        }
+    }
+
+    func saveCopy(from source: URL, to destination: URL) {
+        guard !files.finishingForQuit else { saving = false; return }
+        saving = true
+        feedback("Saving copy…")
+        files.start {
+            defer { self.saving = false }
+            do {
+                try await Task.detached(priority: .utility) { try RecordingCopy.write(from: source, to: destination) }.value
+                self.feedback("Saved to " + destination.deletingLastPathComponent().lastPathComponent)
+            } catch { self.feedback("Couldn’t save copy") }
         }
     }
 

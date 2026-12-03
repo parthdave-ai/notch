@@ -18,7 +18,10 @@ struct Card: View {
     let result: RecordingResult
     private static let recordingWidth: CGFloat = 352
     private var width: CGFloat { recording ? Self.recordingWidth : Self.width }
-    private(set) static var pickingDestination = false
+    private static var destinationPicker: NSSavePanel?
+    static var pickingDestination: Bool { destinationPicker != nil }
+    private static let files = RecordingFileWork()
+    static var hasPendingFileWork: Bool { files.hasPending || pickingDestination }
     private static var current: RecordingResult?
     private final class ResultPanel: NSPanel {
         override var canBecomeKey: Bool { (contentView as? FirstClickHost<Card>)?.rootView.recording == true }
@@ -30,6 +33,7 @@ struct Card: View {
     }()
     static let width: CGFloat = 190, edge: CGFloat = 14   // the restart card has the same width and margin (Restart.swift)
     static var isBusy: Bool { current?.busy == true }
+    static func isRecovered(_ file: URL) -> Bool { file.deletingLastPathComponent().lastPathComponent.hasPrefix(".notch-recording-") }
 
     /// Clears the card immediately if it is not currently compressing, making room for another bottom-left card.
     static func dismissIfIdle() {
@@ -38,21 +42,30 @@ struct Card: View {
     }
 
     private static func remove() {
+        let wasKey = panel.isKeyWindow
         current = nil
         panel.orderOut(nil)
         panel.contentView = nil
+        if wasKey { (NSApp.delegate as? AppDelegate)?.restoreFocus() }
+    }
+
+    static func finishForQuit() async {
+        await files.finishForQuit {
+            destinationPicker?.cancel(nil)
+            remove()
+        }
     }
 
     /// Slides a card in for `file`, in place of any card still up, unless that one is compressing.
     /// Returns true if the card was shown, false if another compression is currently holding the card.
     @discardableResult static func show(_ file: URL, picture: CGImage?, title: String, recording: Bool = false, on screen: NSScreen) -> Bool {
-        guard !isBusy else { return false }
+        guard !files.finishingForQuit, !isBusy else { return false }
         TranscriptCard.dismiss()
         Restart.dismiss()
         // The window is a fixed see-through canvas, tall enough for the card at its tallest and wider
         // by a margin, for the spring carries the card a few points past its place as it lands.
         // The card slides and grows inside it; clicks on the empty part fall through.
-        let result = RecordingResult()
+        let result = RecordingResult(files: files)
         current = result
         panel.contentView = FirstClickHost(rootView: Card(file: file, picture: picture, title: title, recording: recording, bytes: weight(of: file), result: result))
         panel.setFrame(CGRect(x: screen.visibleFrame.minX, y: screen.visibleFrame.minY, width: edge + (recording ? recordingWidth : width) + edge, height: edge + 210), display: true)
@@ -70,7 +83,7 @@ struct Card: View {
                 else { recordingActions(file) }
             } else {
                 HStack(spacing: 7) {
-                    Text(title)
+                    Text(result.notice ?? title)
                     Spacer(minLength: 0)
                     Text(Format.fileSize(bytes))
                 }
@@ -112,7 +125,7 @@ struct Card: View {
             thumbnail(url, width: 95, height: 59)
                 .clipShape(RoundedRectangle(cornerRadius: 4))
             VStack(alignment: .leading, spacing: 5) {
-                Text(result.notice ?? (result.job != nil ? "Compressing…" : "Saved to Desktop"))
+                Text(result.notice ?? (result.job != nil ? "Compressing…" : Self.isRecovered(url) ? "Saved in recovery folder" : "Saved to Desktop"))
                     .font(mono(13).weight(.semibold))
                 Text(url.lastPathComponent).truncationMode(.middle)
                 if result.pasteHint { Text("⌘V to paste").foregroundStyle(gray) }
@@ -170,7 +183,7 @@ struct Card: View {
     private var divider: some View { Rectangle().fill(unlit).frame(width: 0.5, height: 33) }
 
     private func saveCopy(_ url: URL) {
-        guard !Self.isBusy else { return }
+        guard !Self.files.finishingForQuit, !Self.isBusy, !Self.pickingDestination else { return }
         let picker = NSSavePanel()
         picker.title = "Save a copy of the recording"
         picker.nameFieldStringValue = url.lastPathComponent
@@ -178,35 +191,28 @@ struct Card: View {
         picker.canCreateDirectories = true
         result.more = false
         result.saving = true
-        Self.pickingDestination = true
+        Self.destinationPicker = picker
         NSApp.activate(ignoringOtherApps: true)
         picker.begin { response in
-            Self.pickingDestination = false
+            Self.destinationPicker = nil
             DispatchQueue.main.async { (NSApp.delegate as? AppDelegate)?.restoreFocus() }
             guard response == .OK, let destination = picker.url else {
                 result.saving = false
                 result.restartCountdown()
                 return
             }
-            result.feedback("Saving copy…")
-            Task {
-                do {
-                    try await Task.detached(priority: .utility) { try RecordingCopy.write(from: url, to: destination) }.value
-                    result.feedback("Saved to " + destination.deletingLastPathComponent().lastPathComponent)
-                } catch { result.feedback("Couldn’t save copy") }
-                result.saving = false
-            }
+            result.saveCopy(from: url, to: destination)
         }
     }
 
     private func keys(_ file: URL) -> some View {
         HStack(spacing: 0) {
-            key("COPY") { copy(file) }
+            key("COPY") { if !copy(file) { result.feedback("Copy failed") } }
             key("SHOW") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
             Spacer(minLength: 0)
             Cross {
-                try? FileManager.default.trashItem(at: file, resultingItemURL: nil)   // to the Trash, so it can be put back
-                leave()
+                do { try FileManager.default.trashItem(at: file, resultingItemURL: nil); leave() }
+                catch { result.feedback("Trash failed") }
             }
             .accessibilityLabel("Move screenshot to Trash").help("Move screenshot to Trash")
         }
@@ -250,10 +256,13 @@ struct Card: View {
 
     /// A shot goes on the clipboard as the picture itself, a recording as its file.
     @discardableResult private func copy(_ file: URL) -> Bool {
-        NSPasteboard.general.clearContents()
-        if !recording, let data = try? Data(contentsOf: file) {
+        if !recording {
+            guard let data = try? Data(contentsOf: file) else { return false }
+            NSPasteboard.general.clearContents()
             return NSPasteboard.general.setData(data, forType: .png)
         } else {
+            guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return false }
+            NSPasteboard.general.clearContents()
             return NSPasteboard.general.writeObjects([file as NSURL])
         }
     }

@@ -47,8 +47,34 @@ private func fitted(_ size: CGSize) -> [Int] {
     #expect(Preset.whatsapp.smallerPlan(after: first, sourceBytes: 5_000, seconds: 10, audioBits: 48_000) == nil)
 }
 
+@Test func aChatSizePromiseUsesTheCompletedFilesByteCount() throws {
+    let source = 96_000_000, seconds = 934.65
+    let plan = Preset.whatsapp.plan(size: k4, seconds: seconds, sound: true, audioBits: 64_000)
+    #expect(plan.fits)
+    #expect(Preset.whatsapp.accepts(bytes: Preset.whatsappLimit, original: source, plan: plan))
+    #expect(!Preset.whatsapp.accepts(bytes: Preset.whatsappLimit + 1, original: source, plan: plan))
+    #expect(!Preset.whatsapp.accepts(bytes: 1_000, original: 1_000, plan: plan))
+    let retry = try #require(Preset.whatsapp.smallerPlan(after: plan, sourceBytes: source, seconds: seconds,
+                                                         audioBits: 64_000, encodedBytes: 76_000_000))
+    #expect(try #require(retry.bits) < #require(plan.bits))
+    let document = Preset.whatsapp.plan(size: k4, seconds: 3600, sound: true)
+    #expect(!document.fits && Preset.whatsapp.accepts(bytes: 65_000_000, original: source, plan: document))
+    #expect(Preset.balanced.accepts(bytes: 65_000_000, original: source, plan: plan))
+}
+
 @Test func aTallVideoIsFittedAsItStands() {
     #expect(fitted(CGSize(width: 2160, height: 3840)) == [1080, 1920])
+}
+
+@Test func compressionKeepsRotatedAndMirroredPicturesInTheDisplayFrame() {
+    let source = CGSize(width: 3840, height: 2160)
+    let plan = Preset.balanced.plan(size: source, seconds: 90, sound: true)
+    let output = CGRect(x: 0, y: 0, width: plan.width, height: plan.height)
+    let portrait = CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: source.height, ty: 0)
+    let mirror = CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: source.width, ty: 0)
+    #expect(output.applying(plan.displayTransform(from: source, preferred: portrait)) == CGRect(x: 0, y: 0, width: 1080, height: 1920))
+    #expect(output.applying(plan.displayTransform(from: source, preferred: mirror)) == output)
+    #expect(plan.displayTransform(from: source, preferred: .identity) == .identity)
 }
 
 @Test func whatsappIsH264At720pAndThirtyPicturesASecond() {
@@ -61,10 +87,10 @@ private func fitted(_ size: CGSize) -> [Int] {
 }
 
 @Test(arguments: [240.0, 360, 600, 780])
-func whatsappStaysUnderItsLimit(seconds: Double) {
+func whatsappStaysUnderItsLimit(seconds: Double) throws {
     let plan = Preset.whatsapp.plan(size: k4, seconds: seconds, sound: true)
     #expect(plan.fits)
-    #expect(Preset.weight(bits: plan.bits ?? 0, seconds: seconds, sound: true) < Preset.whatsappLimit)
+    #expect(try Preset.weight(bits: plan.bits ?? 0, seconds: seconds, sound: true) < Preset.whatsappLimit)
 }
 
 @Test func whatsappDropsTo480pWhenTheBitsRunShort() {
@@ -72,11 +98,31 @@ func whatsappStaysUnderItsLimit(seconds: Double) {
     #expect(Preset.whatsapp.plan(size: k4, seconds: 600, sound: true).height == 480)
 }
 
-@Test func whatsappSaysWhenAVideoIsTooLong() {
+@Test func whatsappSaysWhenAVideoIsTooLong() throws {
     let plan = Preset.whatsapp.plan(size: k4, seconds: 3600, sound: true)
     #expect(!plan.fits)
     #expect(plan.bits == 500_000)   // still worth watching, and sent as a document
-    #expect(Preset.weight(bits: plan.bits ?? 0, seconds: 3600, sound: true) > Preset.whatsappLimit)
+    #expect(try Preset.weight(bits: plan.bits ?? 0, seconds: 3600, sound: true) > Preset.whatsappLimit)
+}
+
+@Test func compressionChoosesAnApplicableAACRate() {
+    let stereo = [96_000, 64_000, 80_000, 72_000, 128_000]
+    #expect(Preset.audioBits(channels: 2, sourceBits: 60_419.188, supported: stereo) == 64_000)
+    #expect(Preset.audioBits(channels: 2, sourceBits: 79_999, supported: stereo) == 72_000)
+    #expect(Preset.audioBits(channels: 2, sourceBits: 80_000, supported: stereo) == 80_000)
+    #expect(Preset.audioBits(channels: 2, sourceBits: .infinity, supported: stereo) == 96_000)
+    #expect(Preset.audioBits(channels: 2, sourceBits: 200_000, supported: stereo) == 96_000)
+    #expect(Preset.audioBits(channels: 1, sourceBits: 24_000, supported: [48_000, 32_000]) == 32_000)
+    #expect(Preset.audioBits(channels: 1, sourceBits: nil, supported: []) == 48_000)
+}
+
+@Test func chatSizeWarningReservesTheAudioBitrateActuallyUsed() throws {
+    let audio = Preset.audioBits(channels: 1, sourceBits: 24_000, supported: [32_000, 40_000, 48_000])
+    let mono = Preset.whatsapp.plan(size: k4, seconds: 2700, sound: true, audioBits: audio)
+    let stereo = Preset.whatsapp.plan(size: k4, seconds: 2700, sound: true, audioBits: Preset.sound)
+    #expect(mono.fits && !stereo.fits)
+    let bits = try #require(mono.bits)
+    #expect(try Preset.weight(bits: bits, seconds: 2700, sound: true, audioBits: audio) < Preset.whatsappLimit)
 }
 
 @Test func aSmallPictureGetsNoMoreBitsThanItCanUse() {
@@ -93,21 +139,21 @@ func whatsappStaysUnderItsLimit(seconds: Double) {
     #expect(Preset.label(width: 1280, height: 720) == "720P")
 }
 
-@Test func weightAtFixedBits() {
-    #expect(Preset.weight(bits: 4_000_000, seconds: 10, sound: false) == 5_000_000)
-    #expect(Preset.weight(bits: 4_000_000, seconds: 10, sound: true) == 5_120_000)
+@Test func weightAtFixedBits() throws {
+    #expect(try Preset.weight(bits: 4_000_000, seconds: 10, sound: false) == 5_000_000)
+    #expect(try Preset.weight(bits: 4_000_000, seconds: 10, sound: true) == 5_120_000)
 }
 
-@Test func estimateCountsFullPicturesApart() {
+@Test func estimateCountsFullPicturesApart() throws {
     // Three trial pieces: a full picture of 200 kB each, then 59 pictures of 5 kB. The whole: 60 s at 60 a second.
-    let guess = Preset.estimate(key: 200_000, others: 3 * 59 * 5_000, frames: 3 * 59, total: 3600, seconds: 60, sound: false)
+    let guess = try Preset.estimate(key: 200_000, others: 3 * 59 * 5_000, frames: 3 * 59, total: 3600, seconds: 60, sound: false)
     // 6 full pictures and 3,594 others, plus 1%. Counting the trial pieces as they stand would say 30 MB.
     #expect(guess == Int(Double(6 * 200_000 + 3594 * 5_000) * 1.01))
 }
 
-@Test func estimateAddsTheSound() {
-    let silent = Preset.estimate(key: 100_000, others: 100_000, frames: 100, total: 600, seconds: 20, sound: false)
-    let heard = Preset.estimate(key: 100_000, others: 100_000, frames: 100, total: 600, seconds: 20, sound: true)
+@Test func estimateAddsTheSound() throws {
+    let silent = try Preset.estimate(key: 100_000, others: 100_000, frames: 100, total: 600, seconds: 20, sound: false)
+    let heard = try Preset.estimate(key: 100_000, others: 100_000, frames: 100, total: 600, seconds: 20, sound: true)
     #expect(abs(heard - silent - Int(Double(96_000 / 8 * 20) * 1.01)) <= 1)
 }
 
@@ -130,4 +176,14 @@ func whatsappStaysUnderItsLimit(seconds: Double) {
     #expect(Preset.reads(URL(fileURLWithPath: "/a/clip.mp4")))
     #expect(!Preset.reads(URL(fileURLWithPath: "/a/clip.mkv")))   // Scribe reads it; the Mac's own encoder does not
     #expect(!Preset.reads(URL(fileURLWithPath: "/a/talk.m4a")))
+}
+
+@Test func impossibleMediaEstimatesReturnErrorsWithoutOverflowing() {
+    #expect(throws: CocoaError.self) {
+        try Preset.weight(bits: 500_000, seconds: Double(Int64.max) / 10, sound: true)
+    }
+    #expect(throws: CocoaError.self) {
+        try Preset.estimate(key: 1_000_000, others: 500_000, frames: 10, total: Int.max / 4, seconds: 1e12, sound: true)
+    }
+    #expect(Preset.saved(Int.max, of: 1) == 0)
 }

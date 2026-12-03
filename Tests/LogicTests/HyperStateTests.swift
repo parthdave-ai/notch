@@ -50,6 +50,12 @@ private let keyA: Int64 = 0
     #expect(CapsLockMapping.restoring(edit.original, in: [other, capsToControl]) == nil)
     #expect(CapsLockMapping.restoring(edit.original, in: edit.updated + [capsToControl]) == [other, capsToControl])
     #expect(CapsLockMapping.restoring([], in: edit.updated) == [other])
+
+    // A HID reset can clear the keyboard's live Caps Lock entry before the scheduled repair.
+    let afterWake = try #require(CapsLockMapping.enabling(in: [other], saved: edit.original))
+    #expect(CapsLockMapping.restoring(afterWake.original, in: afterWake.updated) == [other, capsToEscape])
+    let afterExternalEdit = try #require(CapsLockMapping.enabling(in: [other, capsToControl], saved: edit.original))
+    #expect(CapsLockMapping.restoring(afterExternalEdit.original, in: afterExternalEdit.updated) == [other, capsToControl])
 }
 
 @Test func secureInputAndContinuousTypingRecoverFromMissedF18KeyUp() {
@@ -85,10 +91,26 @@ private let keyA: Int64 = 0
     #expect(state.handle(type: .keyDown, keyCode: f18, f18KeyCode: f18, now: 1) == .swallow)
     #expect(state.handle(type: .tapDisabledByUserInput, keyCode: -1, f18KeyCode: f18, now: 2) == .pass)
     #expect(!state.held)
+    #expect(state.handle(type: .keyDown, keyCode: f18, f18KeyCode: f18, now: 3) == .swallow)
+    #expect(state.handle(type: .tapDisabledByTimeout, keyCode: -1, f18KeyCode: f18, now: 4) == .pass)
+    #expect(!state.held)
 
-    for i in 1...HyperState.maxTimeouts {
-        #expect(state.handle(type: .tapDisabledByTimeout, keyCode: -1, f18KeyCode: f18, now: Double(10 + i)) == .reenable)
-    }
-    #expect(state.handle(type: .tapDisabledByTimeout, keyCode: -1, f18KeyCode: f18, now: 15) == .tripTimeoutLimit)
-    #expect(state.handle(type: .tapDisabledByTimeout, keyCode: -1, f18KeyCode: f18, now: 40) == .reenable)
+    let recovery = TapRecovery()
+    var reenables = 0
+    func timeout(_ now: Double) -> TapRecovery.Result { recovery.timedOut(at: now) { reenables += 1 } }
+    #expect(recovery.start(explicit: false))
+    #expect(recovery.requested)
+    for i in 1...TapRecovery.maxTimeouts { #expect(timeout(Double(i)) == .retried) }
+    #expect(timeout(5) == .tripped)
+    #expect(!recovery.requested)
+    recovery.stop()
+    #expect(!recovery.start(explicit: false))
+    #expect(timeout(40) == .ignored)
+    #expect(reenables == TapRecovery.maxTimeouts)
+    #expect(recovery.start(explicit: true))
+    #expect(timeout(6) == .retried)
+    for i in 1...TapRecovery.maxTimeouts { #expect(timeout(30 + Double(i)) == .retried) }
+    recovery.stop()
+    #expect(timeout(35) == .ignored)
+    #expect(!recovery.requested)
 }

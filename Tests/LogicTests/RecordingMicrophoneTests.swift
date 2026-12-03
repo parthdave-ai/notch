@@ -7,9 +7,16 @@ final class RecordingMicrophoneTests: XCTestCase {
         let suite = UUID().uuidString
         let settings = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { settings.removePersistentDomain(forName: suite) }
-        for name in ["CAM", "MIC", "SOUND", "CLICKS"] { settings.set(true, forKey: Prefs.option(name)) }
-        XCTAssertEqual(Prefs.rememberedRecordingOptions(["CAM", "MIC", "SOUND", "CLICKS"], in: settings), ["CAM", "SOUND", "CLICKS"])
-        XCTAssertEqual(Prefs.rememberedRecordingOptions(["MIC", "SOUND"], in: settings), ["SOUND"])
+        Prefs.register(in: settings)
+        settings.set(false, forKey: "mic")
+        let offered = ["CAM", "MIC", "SOUND", "CLICKS"]
+        XCTAssertEqual(Prefs.rememberedRecordingOptions(offered, in: settings), ["MIC", "SOUND", "CLICKS"])
+        settings.set(false, forKey: Prefs.option("MIC"))
+        XCTAssertEqual(Prefs.rememberedRecordingOptions(offered, in: settings), ["SOUND", "CLICKS"])
+        settings.set(false, forKey: Prefs.option("SOUND"))
+        XCTAssertEqual(Prefs.rememberedRecordingOptions(offered, in: settings), ["CLICKS"])
+        settings.set(true, forKey: Prefs.option("MIC"))
+        XCTAssertEqual(Prefs.rememberedRecordingOptions(offered, in: settings), ["MIC", "CLICKS"])
     }
 
     private func route(_ active: Set<String> = [], available: Set<String> = ["headset", "usb"], unknown: Bool = false, unidentified: Bool = false) -> RecordingMicrophone {

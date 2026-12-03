@@ -83,11 +83,11 @@ final class Selection: NSView {
             old.resignKey()
             old.orderOut(nil)
             old.close()
+            NSCursor.arrow.set()
+            panel = nil
+            (NSApp.delegate as? AppDelegate)?.restoreFocus()
         }
-        NSCursor.arrow.set()
-        panel = nil
         done = nil
-        (NSApp.delegate as? AppDelegate)?.restoreFocus()
     }
 
     override var isFlipped: Bool { true }
@@ -143,12 +143,16 @@ final class Selection: NSView {
     override func mouseDown(with event: NSEvent) { if step == .picking { start = point(event) } }
     override func mouseDragged(with event: NSEvent) {
         guard step == .picking, let start else { return }
-        let now = point(event)
-        box = CGRect(x: min(start.x, now.x), y: min(start.y, now.y), width: abs(now.x - start.x), height: abs(now.y - start.y)).intersection(bounds)
+        box = rectangle(from: start, to: point(event))
         NSCursor.crosshair.set()
         needsDisplay = true
     }
-    override func mouseUp(with _: NSEvent) { if step == .picking { finish(box.width >= 4 && box.height >= 4 ? box : nil) } }
+    override func mouseUp(with event: NSEvent) {
+        guard step == .picking, let start else { return }
+        // A fast drag's last move can be coalesced. The release has the final pointer position.
+        box = rectangle(from: start, to: point(event))
+        finish(box.width >= 4 && box.height >= 4 ? box : nil)
+    }
     override func rightMouseDown(with _: NSEvent) { finish(nil) }
     override func keyDown(with event: NSEvent) {
         if event.keyCode == EventCodes.escape {
@@ -161,6 +165,10 @@ final class Selection: NSView {
     private func point(_ event: NSEvent) -> CGPoint {
         let p = convert(event.locationInWindow, from: nil)
         return CGPoint(x: p.x.rounded(), y: p.y.rounded())
+    }
+
+    private func rectangle(from start: CGPoint, to end: CGPoint) -> CGRect {
+        CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y)).intersection(bounds)
     }
 
     private func finish(_ rect: CGRect?) {

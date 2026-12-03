@@ -2,6 +2,14 @@ import Foundation
 import Testing
 @testable import Logic
 
+@Test func diagnosticReportListsEffectiveOptionsAfterUpgrading() {
+    let suite = "NotchReportTests-" + UUID().uuidString
+    let settings = UserDefaults(suiteName: suite)!
+    defer { settings.removePersistentDomain(forName: suite) }
+    for option in ["MIC", "CLICKS", "CAM", "SOUND"] { settings.set(true, forKey: Prefs.option(option)) }
+    #expect(Report.Facts.recordingOptions(in: settings) == ["CAM", "MIC", "SOUND", "CLICKS"])
+}
+
 // Report.swift: the text COPY REPORT copies, from facts made up here. Nothing reads this Mac.
 
 /// The owner's Mac, more or less: a MacBook with a notch, and an external display as the main one.

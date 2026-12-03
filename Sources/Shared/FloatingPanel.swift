@@ -17,7 +17,7 @@ class FirstClickHost<Content: View>: NSHostingView<Content> {
 
     @ObservationIgnored var screen: CGRect = .zero
     @ObservationIgnored var notch: CGSize = .zero
-    @ObservationIgnored fileprivate var panel: CGSize = .zero
+    @ObservationIgnored private(set) var panel: CGSize = .zero
     @ObservationIgnored fileprivate var refreshArea: (() -> Void)?
     @ObservationIgnored private var watch: Timer?
 
@@ -33,6 +33,9 @@ class FirstClickHost<Content: View>: NSHostingView<Content> {
 
     /// Updates whether the panel currently shows expanded UI and its rendered size.
     func update(expanded: Bool, size: CGSize? = nil) {
+        // SwiftUI delivers the expansion and layout callbacks separately, in either order.
+        // A state-only callback must retain the measured size of the chooser, mirror or result.
+        if expanded, size == nil, panel != notch, panel != .zero { return }
         let next = expanded ? (size.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil } ?? CGSize(width: 500, height: max(notch.height, 140))) : notch
         guard panel != next else { return }
         panel = next

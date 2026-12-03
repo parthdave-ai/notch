@@ -14,10 +14,14 @@ let logic = [
     "Windows/AX.swift",
     "Dictation/LocalDictation.swift",
     "Dictation/MicrophoneSession.swift",
+    "Dictation/Quiet.swift",
     "Shared/Clipboard.swift",
+    "Capture/CaptureDelivery.swift",
     "Capture/TextLayout.swift",
     "Capture/RecordingCopy.swift",
     "Capture/RecordingResult.swift",
+    "Recording/CallAudio.swift",
+    "Recording/SpeakerEcho.swift",
     "Recording/RecordingBorder.swift",
     "Recording/RecordingFrameOrder.swift",
     "Recording/RecordingMicrophone.swift",
@@ -27,7 +31,9 @@ let logic = [
     "Windows/GestureReplay.swift",
     "Windows/Place.swift",
     "Settings/PracticeSurface.swift", // local responder tested with synthetic events and no window
+    "Settings/LoginItem.swift", // approval states only; tests do not register or unregister a login item
     "Windows/WindowList.swift",
+    "Windows/WindowRequests.swift",
     "Shared/Prefs.swift",
     "Shared/EventCodes.swift",
     "Style/Sounds.swift",   // only the wave is tested: nothing is played
@@ -36,6 +42,7 @@ let logic = [
     "Keys/HyperState.swift",   // pure hyper-key state machine: stuck-key recovery and timeout breaker
     "Keys/CapsLockMapping.swift",
     "Panel/SMC.swift",      // its keys and arithmetic only: no test opens the SMC
+    "Panel/CameraStatus.swift",
     // In each of these, only the parts that take their facts as arguments are tested: nothing reads the Mac,
     // asks for a permission or writes to the log.
     "Shared/AppInfo.swift",

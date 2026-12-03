@@ -20,6 +20,7 @@ import Testing
 let todaysReads: [String: (UserDefaults) -> Any] = [
     "hidden": { $0.string(forKey: "hidden") ?? "" },                       // Tools, Dictation
     "incognito": { $0.bool(forKey: "incognito") },
+    "automaticUpdates": { $0.object(forKey: "automaticUpdates") as? Bool != false },
     "effects": { $0.object(forKey: "effects") as? Bool != false },         // Sounds: on unless switched off
     "hyper": { $0.bool(forKey: "hyper") },
     "swipe": { $0.bool(forKey: "swipe") },
@@ -35,7 +36,7 @@ let todaysReads: [String: (UserDefaults) -> Any] = [
     "quality": { $0.string(forKey: "quality") ?? "BALANCED" },             // Recorder: none saved is BALANCED
     "fps": { $0.integer(forKey: "fps") == 30 ? 30 : 60 },                  // Recorder
     "cam": { $0.bool(forKey: "cam") },                                     // Session
-    "mic": { $0.bool(forKey: "mic") },
+    "recordingMicrophone": { $0.object(forKey: "recordingMicrophone") as? Bool != false },
     "sound": { $0.bool(forKey: "sound") },                                 // registered at launch, true
     "clicks": { $0.bool(forKey: "clicks") },                               // registered at launch, true
     "camShape": { $0.integer(forKey: "camShape") },                        // Session, Stage

@@ -7,9 +7,10 @@ import AVFoundation
 /// the windows around the region, and the recorder itself.
 @MainActor @Observable final class Session {
     static let options = ["CAM", "MIC", "SOUND", "CLICKS"]
-    let offered: [String]         // the options the strip shows: MIC only with a microphone, CAM only with a camera
-    var switchedOn: Set<String>   // MIC is selected separately for each recording
-    var started: Date?     // when the recording began, moved later by every pause, so the clock reads the file's length; nil while the options are up
+    let offered: [String]         // MIC stays available so a missing input can be explicitly switched off
+    var switchedOn: Set<String>   // the strip remembers each explicit selection
+    private(set) var requestedAt: ContinuousClock.Instant?
+    private(set) var started: Date?     // begins when the file opens, and moves forward by each completed pause
     var paused: Date?      // when the pause key was pressed; nil while it records
     var shape = UserDefaults.standard.integer(forKey: Prefs.camShape)   // the camera tile's shape: 0 rectangle, 1 square, 2 circle; remembered
     var loudness = 0.0     // how loud it is right now, 0 to 1, for the meter in the strip
@@ -29,9 +30,9 @@ import AVFoundation
         (self.region, self.frame, self.tools) = (region, frame, tools)
         // Looked at as the strip appears, since a microphone or a camera can be plugged in or taken away at any time.
         // What was saved for a missing one stays as it was, for when it is back.
-        let microphone = Hardware.hasMicrophone, camera = Hardware.hasCamera
-        offered = Session.options.filter { $0 == "MIC" ? microphone : $0 == "CAM" ? camera : true }
-        switchedOn = Prefs.rememberedRecordingOptions(offered).filter { Session.permission($0) == .authorized }
+        let camera = Hardware.hasCamera
+        offered = Session.options.filter { $0 != "CAM" || camera }
+        switchedOn = Prefs.rememberedRecordingOptions(offered).filter { $0 == "MIC" || Session.permission($0) == .authorized }
         stage = Stage(over: region)
         stage.camera = switchedOn.contains("CAM")
         stage.clicks = switchedOn.contains("CLICKS")
@@ -51,10 +52,9 @@ import AVFoundation
         spot.x = max(0, min(spot.x, screen.width - size.width))
         strip.setFrame(CGRect(origin: CGPoint(x: screen.minX + spot.x, y: screen.maxY - spot.y - size.height), size: size), display: true)
         strip.orderFrontRegardless()
-        if offered.contains("MIC"), UserDefaults.standard.bool(forKey: Prefs.option("MIC")) {
-            tools.say("MIC OFF · CLICK MIC TO INCLUDE")
-            UserDefaults.standard.removeObject(forKey: Prefs.option("MIC"))
-        }
+        if !switchedOn.contains("MIC") {
+            tools.say(switchedOn.contains("SOUND") ? "MIC OFF · COMPUTER AUDIO ONLY" : "RECORDING WITHOUT AUDIO")
+        } else if !switchedOn.contains("SOUND") { tools.say("SOUND OFF · MICROPHONE ONLY") }
     }
 
     /// MIC and CAM need the system's permission; the other options need none.
@@ -65,9 +65,10 @@ import AVFoundation
 
     /// A key in the strip was pressed.
     func toggle(_ option: String) {
+        guard requestedAt == nil else { return }
         let permission = Session.permission(option)
-        guard switchedOn.contains(option) || permission == .authorized else {
-            let line = option == "MIC" ? "NEEDS MICROPHONE" : "NEEDS CAMERA"
+        guard option == "MIC" || switchedOn.contains(option) || permission == .authorized else {
+            let line = "NEEDS CAMERA"
             // Refused earlier: the system will not ask again, so the option stays off and the notch says why.
             guard permission == .notDetermined else { return tools.say(line) }
             // Asked for the first time, the system puts up its question. That would open underneath
@@ -75,22 +76,17 @@ import AVFoundation
             Session.media[option].map { AVCaptureDevice.requestAccess(for: $0) { _ in } }
             return tools.cancel(line)
         }
-        if option == "MIC", !switchedOn.contains(option) {
-            let input = RecordingMicrophone.current()
-            guard let device = input.deviceID else { return tools.say("MIC UNAVAILABLE · KEEP MIC OFF") }
-            if input.activeIDs.contains(device) { tools.say("SHARING ACTIVE MIC") }
-            else if input.unknownActivity { tools.say("USING DEFAULT MIC") }
-        }
         switchedOn.formSymmetricDifference([option])
-        if option != "MIC" { UserDefaults.standard.set(switchedOn.contains(option), forKey: Prefs.option(option)) }
+        UserDefaults.standard.set(switchedOn.contains(option), forKey: Prefs.option(option))
         if option == "CAM" { stage.camera = switchedOn.contains("CAM") }
         if option == "CLICKS" { stage.clicks = switchedOn.contains("CLICKS") }
     }
 
     /// START: the file begins at `url`, the dim lifts and the frame turns red.
     func start(to url: URL) {
-        guard started == nil else { return }
-        started = Date()
+        guard requestedAt == nil else { return }
+        requestedAt = .now
+        Quiet.end()   // Dictation may have muted the Mac before this recording started.
         Sound.heldBack = true
         frame.record()
         if switchedOn.contains("CLICKS") {
@@ -103,23 +99,39 @@ import AVFoundation
         starting = Task {
             let recorder = Recorder()
             do {
+                guard !Task.isCancelled else { return nil }
+                if mic {
+                    let permission = Session.permission("MIC")
+                    let allowed = permission == .notDetermined ? await AVCaptureDevice.requestAccess(for: .audio) : permission == .authorized
+                    guard !Task.isCancelled else { return nil }
+                    guard allowed else {
+                        if tools.owns(self) { tools.cancel("ALLOW MIC IN SETTINGS · OR TURN MIC OFF") }
+                        return nil
+                    }
+                }
                 let content = try await SCShareableContent.current
                 guard !Task.isCancelled else { return nil }
                 try await recorder.prepare(region, in: content, keeping: overlays, mic: mic, sound: sound) { [weak session = self] in
                     guard let session, session.tools.owns(session) else { return }
-                    Task { if session.tools.owns(session) { await session.tools.stop() } }
+                    Task { if session.tools.owns(session) { await session.tools.stop(interrupted: true) } }
                 }
                 // Scene changes and fast stops can arrive while the stream is opening. end() owns teardown.
                 guard !Task.isCancelled else { return recorder }
+                let began = Date()
                 try await recorder.start(to: url)
                 guard !Task.isCancelled else { return recorder }
+                started = began
                 self.recorder = recorder
-                if paused != nil { recorder.pause() } else { startMeter(recorder) }
+                startMeter(recorder)
                 return recorder
             } catch {
                 if !Task.isCancelled, tools.owns(self) {
-                    if error is RecordingMicrophone.Unavailable {
+                    if error is RecordingMicrophone.Unavailable || (error as? SCStreamError)?.code == .failedToStartMicrophoneCapture {
                         tools.cancel("MIC UNAVAILABLE · RETRY WITH MIC OFF")
+                        return recorder
+                    }
+                    if (error as? SCStreamError)?.code == .failedToStartAudioCapture {
+                        tools.cancel("MAC AUDIO UNAVAILABLE · RETRY OR TURN SOUND OFF")
                         return recorder
                     }
                     if (error as? SCStreamError)?.code != .userDeclined {
@@ -138,7 +150,12 @@ import AVFoundation
             // Jump up to a louder sound at once and fall back slowly after it.
             // Loudness is shown the way ears hear it: every 6 dB quieter is one eighth of the block less.
             // Not dictation's scale (Loudness, -50 to -10 dB), on purpose: this one is full only at the loudest sound a file can hold, that one for loud speech.
+            var micStalled = false
             while (try? await Task.sleep(for: .milliseconds(33))) != nil {
+                if switchedOn.contains("MIC"), recorder.microphoneStalled != micStalled {
+                    micStalled.toggle()
+                    tools.say(micStalled ? "MIC STOPPED · CHECK INPUT" : "MIC RESTORED", stays: micStalled)
+                }
                 let heard = max(0, 1 + log10(Double(recorder.loudest())) * 20 / 48)
                 let shown = max(heard, loudness - 0.04)
                 if shown != loudness { loudness = shown }
@@ -188,7 +205,8 @@ import AVFoundation
     /// Takes everything off the screen and finishes the file. Returns nil if nothing was recorded.
     func end() async throws -> URL? {
         starting?.cancel()
-        Sound.heldBack = tools.recording != nil
+        if tools.status == "MIC STOPPED · CHECK INPUT" { tools.status = nil }
+        Sound.heldBack = tools.isRecording
         meter?.cancel()
         clicks.map(NSEvent.removeMonitor)
         clicks = nil
@@ -197,6 +215,7 @@ import AVFoundation
         strip.contentView = nil   // the strip's view holds on to this session; without this neither would ever be freed
         strip.close()
         stage.close()
+        defer { if requestedAt != nil { (NSApp.delegate as? AppDelegate)?.dictation.updateMuting() } }
         return try await starting?.value?.stop()
     }
 }

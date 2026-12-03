@@ -94,11 +94,11 @@ final class LocalDictation: MicrophoneRecognizer, @unchecked Sendable {
         try await worker.value
     }
 
-    func cancel() {
+    @discardableResult func cancel() -> Task<Void, Never> {
         worker.cancel()
         lock.withLock { closed = true; input.finish(throwing: CancellationError()) }
-        // Also unlink the private recordings when the app is quitting before the child gets to its defer.
-        try? FileManager.default.removeItem(at: directory)
+        // The worker removes its directory after both the writer and the decoder have exited.
+        return Task { [worker] in _ = await worker.result }
     }
 
     private static func write(_ buffers: AsyncThrowingStream<AVAudioPCMBuffer, Error>, to directory: URL,

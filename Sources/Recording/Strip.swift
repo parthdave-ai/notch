@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The small row of keys that floats by a recording's region: pictures only, no words.
-/// Before recording: the grip, the four options (MIC and CAM only on a Mac that has a microphone and a camera),
+/// Before recording: the grip, the four options (CAM only on a Mac with a camera),
 /// then the key that starts and the cross that calls it off.
 /// While recording the options are gone: the grip, the pause key, and one block that holds the stop
 /// square and the clock.
@@ -13,7 +13,7 @@ struct Strip: View {
     let tools: Tools
     let session: Session
     private static let pictures = ["CAM": "FILM", "MIC": "DICT", "SOUND": "SOUND", "CLICKS": "CLICKS"]
-    private static let labels = ["CAM": "Camera overlay", "MIC": "Include your microphone for this recording", "SOUND": "Record Mac audio", "CLICKS": "Show clicks"]
+    private static let labels = ["CAM": "Camera overlay", "MIC": "Record microphone", "SOUND": "Record Mac audio", "CLICKS": "Show clicks"]
     static let fold: CGFloat = 2 + 3 * 24                                   // the three shape keys that unfold beside the camera key
     static let option: CGFloat = 28 + 2                                     // one option's key and the gap beside it
     private static let slot: CGFloat = 4 + 18 + 4 * 28 + 3 * 2 + fold + 9   // the edge, the grip, four options with their gaps, the shape keys, the line after them
@@ -31,12 +31,14 @@ struct Strip: View {
                 }
                 .foregroundStyle(gray).padding(.leading, 5).padding(.trailing, 7)
 
-                if started == nil {
+                if session.requestedAt == nil {
                     // 2pt between the options, as between the segments of a gauge: two that are on stay two blocks.
                     HStack(spacing: 2) {
                         ForEach(session.offered, id: \.self) { option in
                             Key(on: session.switchedOn.contains(option), lit: true) { session.toggle(option) } label: { cell(Strip.pictures[option]!) }
-                                .accessibilityLabel(Strip.labels[option] ?? option).help(Strip.labels[option] ?? option)
+                                .accessibilityLabel(Strip.labels[option] ?? option)
+                                .accessibilityValue(session.switchedOn.contains(option) ? "On" : "Off")
+                                .help((Strip.labels[option] ?? option) + (session.switchedOn.contains(option) ? " · On" : " · Off"))
                             if option == "CAM", session.switchedOn.contains("CAM") {
                                 // The camera's shape, asked for the moment it is switched on: rectangle, square or circle.
                                 HStack(spacing: 0) {
@@ -53,9 +55,9 @@ struct Strip: View {
                         }
                     }
                     Rectangle().fill(unlit).frame(width: 1, height: 14).padding(.horizontal, 4)
-                } else if session.paused == nil {
+                } else if started != nil, session.paused == nil {
                     Key { session.pause() } label: { cell("PAUSE") }.accessibilityLabel("Pause recording").help("Pause recording").padding(.trailing, 2)
-                } else {
+                } else if started != nil {
                     // Paused: the triangle carries on. It is lit, because it is the key to press next.
                     Key(on: true, lit: true) { session.pause() } label: { cell("PLAY") }.accessibilityLabel("Resume recording").help("Resume recording").padding(.trailing, 2)
                 }
@@ -67,13 +69,13 @@ struct Strip: View {
 
             HStack(spacing: 2) {
                 Main(session: session) { tools.run(.rec) }
-                if started == nil { Key { tools.cancel() } label: { cell("X") }.accessibilityLabel("Cancel recording").help("Cancel recording") }
+                if session.requestedAt == nil { Key { tools.cancel() } label: { cell("X") }.accessibilityLabel("Cancel recording").help("Cancel recording") }
             }
             .padding([.trailing, .vertical], 4)
             .background(.black)
         }
         .font(mono(11)).tracking(1).foregroundStyle(.white).lineLimit(1).fixedSize()
-        .animation(spring, value: started != nil)
+        .animation(spring, value: session.requestedAt != nil)
         .animation(spring, value: session.switchedOn.contains("CAM"))   // the shape keys unfold
         .gesture(
             DragGesture(minimumDistance: 2)
@@ -114,7 +116,7 @@ private struct Main: View {
     @Environment(\.displayScale) private var scale
 
     var body: some View {
-        let started = session.started, idle = started == nil, live = !idle && session.paused == nil
+        let started = session.started, idle = session.requestedAt == nil, live = started != nil && session.paused == nil
         let heard = session.switchedOn.contains("MIC") || session.switchedOn.contains("SOUND")
         HStack(spacing: 0) {
             cell(idle ? "REC" : "STOP")
@@ -122,6 +124,8 @@ private struct Main: View {
                 RecordingClock(started: started, paused: session.paused).font(mono(13)).tracking(0.5)
                     .foregroundStyle(live ? .white : hot ? .black : gray)
                     .frame(minWidth: 42, alignment: .trailing).padding(.trailing, 9)   // room for "59:59", so nothing shifts at ten minutes
+            } else if !idle {
+                Text("STARTING").font(mono(10)).padding(.trailing, 7)
             }
         }
         .foregroundStyle(idle ? (hot ? .white : red) : live || !hot ? .white : .black)
@@ -135,7 +139,7 @@ private struct Main: View {
         .overlay { Outline(color: idle ? red : live && !hot ? red : .white) }
         .contentShape(Rectangle())
         .key($hot, action: action)
-        .accessibilityLabel(idle ? "Start recording" : "Stop recording")
-        .help(idle ? "Start recording" : "Stop recording")
+        .accessibilityLabel(idle ? "Start recording" : started == nil ? "Cancel recording startup" : "Stop recording")
+        .help(idle ? "Start recording" : started == nil ? "Cancel recording startup" : "Stop recording")
     }
 }

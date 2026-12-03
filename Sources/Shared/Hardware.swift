@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import CoreAudio
 import IOKit
+import IOKit.ps
 import Speech
 
 /// What this Mac is and has: for the parts that need something a Mac may lack (a notch, a microphone, a camera, a
@@ -36,8 +37,10 @@ enum Hardware {
     /// The notch, from a screen's measures: as wide as the gap between the two parts of the menu bar on either side of
     /// it, and as tall as the band at the top that windows keep clear of. A screen without a notch has neither.
     static func notch(width: CGFloat, left: CGFloat?, right: CGFloat?, top: CGFloat) -> CGSize? {
-        let sides = (left ?? 0) + (right ?? 0)
-        return top > 0 && sides > 0 ? CGSize(width: width - sides, height: top) : nil
+        guard let left, let right, left > 0, right > 0, top.isFinite, top > 0 else { return nil }
+        let cutout = width - left - right
+        guard cutout.isFinite, cutout > 0 else { return nil }
+        return CGSize(width: cutout, height: top)
     }
 
     /// Whether `mouse` (in AppKit screen coordinates, origin bottom-left) lies strictly inside the closed notch's
@@ -101,6 +104,28 @@ enum Hardware {
     static var canDictate: Bool {
         guard #available(macOS 26, *) else { return false }
         return SpeechTranscriber.isAvailable
+    }
+
+    /// A MacBook can report its internal battery alongside a UPS. Prefer the internal reading,
+    /// retaining a UPS reading on Macs without a battery. Both IOKit copy calls can fail.
+    static func battery() -> (level: Double, charging: Bool)? {
+        guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let sources = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
+        return battery(in: sources.compactMap {
+            IOPSGetPowerSourceDescription(info, $0)?.takeUnretainedValue() as? [String: Any]
+        })
+    }
+
+    static func battery(in sources: [[String: Any]]) -> (level: Double, charging: Bool)? {
+        var external: (level: Double, charging: Bool)?
+        for source in sources {
+            guard let now = source[kIOPSCurrentCapacityKey] as? Double, now.isFinite, now >= 0,
+                  let full = source[kIOPSMaxCapacityKey] as? Double, full.isFinite, full > 0 else { continue }
+            let reading = (min(now / full, 1) * 100, source[kIOPSIsChargingKey] as? Bool == true)
+            if source[kIOPSTypeKey] as? String == kIOPSInternalBatteryType { return reading }
+            if external == nil { external = reading }
+        }
+        return external
     }
 
     // Trackpads.

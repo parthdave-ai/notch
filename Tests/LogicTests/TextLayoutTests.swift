@@ -10,14 +10,19 @@ func run(_ text: String, _ left: CGFloat, _ right: CGFloat, y: CGFloat = 0.5) ->
 }
 
 @Test func indentationIsKept() {
-    #expect(text(of: [run("return 1", 0.04, 0.12)], from: 0) == "    return 1")   // four letters in from the edge
-    #expect(text(of: [run("return 1", 0.14, 0.22)], from: 0.1) == "    return 1")   // measured from `edge`
-    #expect(text(of: [run("return 1", 0.01, 0.09)], from: 0) == "return 1")   // under two letters is measuring noise
+    #expect(text(of: [run("return 1", 0.04, 0.12)], from: 0, pixelWidth: 1000) == "    return 1")   // four letters in from the edge
+    #expect(text(of: [run("return 1", 0.14, 0.22)], from: 0.1, pixelWidth: 1000) == "    return 1")   // measured from `edge`
+    #expect(text(of: [run("return 1", 0.01, 0.09)], from: 0, pixelWidth: 1000) == "return 1")   // under two letters is measuring noise
 }
 
 @Test func gapsAreKept() {
-    #expect(text(of: [run("a", 0, 0.01), run("b", 0.05, 0.06)], from: 0) == "a    b")
-    #expect(text(of: [run("ab", 0, 0.02), run("cd", 0.02, 0.04)], from: 0) == "ab cd")   // touching runs: one space
+    #expect(text(of: [run("a", 0, 0.01), run("b", 0.05, 0.06)], from: 0, pixelWidth: 1000) == "a    b")
+    #expect(text(of: [run("ab", 0, 0.02), run("cd", 0.02, 0.04)], from: 0, pixelWidth: 1000) == "ab cd")   // touching runs: one space
+}
+
+@Test func unreadableBoxGeometryStillPreservesRecognisedWords() {
+    let line = [run("", 0, 0), run("one", 0.25, 0.25), run("two", 0.5, 0.5000000001)]
+    #expect(text(of: line, from: 0, pixelWidth: 800) == "one two")
 }
 
 /// Four lines of two columns of prose, 0.05 apart, with an empty strip from 0.45 to 0.55 between the columns.
@@ -48,6 +53,13 @@ let twoColumns = (0..<4).map { i in
     #expect(columns(in: code, from: 0) == nil)
     #expect(columns(in: Array(twoColumns.prefix(2)), from: 0) == nil)   // two lines are not yet columns
     #expect(columns(in: [[run("one run only", 0.05, 0.95)]], from: 0) == nil)
+}
+
+@Test func overlappingRecognisedWordsCannotDisappearBetweenColumns() {
+    let overlapping = [run("left column ends here", 0.05, 0.5, y: 0.7),
+                       run("words spanning that gap", 0.48, 0.8, y: 0.7),
+                       run("the rest on the right", 0.81, 0.95, y: 0.7)]
+    #expect(columns(in: twoColumns + [overlapping], from: 0) == nil)
 }
 
 @Test func arrowsGetTheirDashBack() {

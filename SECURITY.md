@@ -54,15 +54,13 @@ This helps judge a report.
 macOS asks for Screen Recording, Microphone, Camera, System Audio Recording and Accessibility the first time a part
 needs them, never at launch.
 
-What it does not do:
-- It sends nothing anywhere: there is no network code. Any way to make it send something is a security bug. (macOS
-  itself may download Apple's speech model the first time you dictate. And TRANSCRIBE with a link has Scribe, a
-  separate app, fetch that link: the link you gave it, and nothing else.)
+### Privacy and updates
+
+- Capture and speech data stay on the Mac. The separate update helper fetches only public GitHub release metadata, archives and signatures. macOS may download its speech model, and Scribe can fetch a link the user supplies.
 - It writes no log of key presses, dictated text, clipboard text or window titles. When something fails, it writes
   one line to the Mac's log: what failed, in words fixed in the code, and macOS's number for why.
-- It installs no helper, no system extension and nothing that runs as root. Scribe is installed by you, never by
-  Notch, and runs as you.
-- It never updates itself.
+- The update helper is bundled inside Notch and runs under your account. Scribe is installed separately and runs as you.
+- The update helper verifies Ed25519 signatures with the release public key embedded in Notch. The installer verifies the bundle identity, signature and version before replacing the running copy.
 
 ## Known limits
 

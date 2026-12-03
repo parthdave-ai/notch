@@ -48,10 +48,37 @@ fi
 BUILD=$(git rev-list --count HEAD)   # the build number: commits so far, as build.sh counts them
 
 # Build from source, as anyone can, into a fresh app. A warning stops it.
-APP="$NAME.app"
+mkdir -p .build dist
+lock=.build/release.lock
+shlock -p "$$" -f "$lock" || die "another release is in progress"
+TMP=''
+cleanup() {
+    result=$?
+    trap - EXIT HUP INT TERM
+    retained=''
+    if [ "$result" -ne 0 ] && [ -n "$TMP" ]; then
+        for marker in "$TMP"/replacing/*; do
+            [ -f "$marker" ] || continue
+            asset=${marker##*/}
+            if [ -f "$TMP/previous/$asset" ]; then
+                mv -f "$TMP/previous/$asset" "dist/$asset" || retained=yes
+            else
+                rm -f "dist/$asset" || retained=yes
+            fi
+        done
+    fi
+    if [ -n "$retained" ]; then echo "Previous downloads were preserved at $TMP/previous." >&2
+    elif [ -n "$TMP" ]; then rm -rf "$TMP"; fi
+    rm -f "$lock"
+    exit "$result"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+TMP=$(mktemp -d dist/.notch-release.XXXXXXXX)
+mkdir "$TMP/previous" "$TMP/replacing" "$TMP/downloads"
+APP="$TMP/$NAME.app"
 PLIST="$APP/Contents/Info.plist"
-rm -rf "$APP"
-WARNINGS_AS_ERRORS=1 ./build.sh
+NOTCH_RELEASE_SNAPSHOT="$APP" WARNINGS_AS_ERRORS=1 ./build.sh
 [ -d "$APP" ] || die "build.sh made no $APP"
 
 # What build.sh promises: the id, the version and the build number, and an ad hoc signature whose rule is
@@ -67,32 +94,31 @@ codesign -d -r- "$APP" 2>&1 | grep -qxF "designated => identifier \"$ID\"" ||
   die "$APP is not signed with the rule: identifier \"$ID\". Permissions would not carry over."
 scripts/rules.sh "$APP" || die "$APP breaks a house rule (above)"
 
-mkdir -p dist
-ZIP="dist/$NAME-$VERSION.zip"
-DMG="dist/$NAME-$VERSION.dmg"
-SUMS="dist/$NAME-$VERSION.sha256"
-NOTES="dist/$NAME-$VERSION-notes.md"
-rm -f "$ZIP" "$DMG" "$SUMS" "$NOTES"
-TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+downloads="$TMP/downloads"
+ZIP="$downloads/$NAME-$VERSION.zip"
+DMG="$downloads/$NAME-$VERSION.dmg"
+SUMS="$downloads/$NAME-$VERSION.sha256"
+NOTES="$downloads/$NAME-$VERSION-notes.md"
 
 # The zip: the app at the top, with its signature and links kept. --norsrc leaves out file attributes
 # (macOS tags new files): stored in a zip they become ._ files, and any unzip but Finder's breaks the signature.
 ditto -c -k --norsrc --keepParent "$APP" "$ZIP"
+swift scripts/sign-update.swift sign "$APP/Contents/Resources/UpdatePublicKey.txt" "$ZIP"
 
 # The disk image: the app and a link to Applications to drag it onto.
 scripts/package-dmg.sh "$APP" "$DMG"
 
 # What people download: unpack the zip with plain unzip, the strictest way, and check the app in it.
 unzip -q "$ZIP" -d "$TMP/unzipped"
-codesign --verify --strict "$TMP/unzipped/$APP" || die "the app in $ZIP does not verify"
-[ "$(plist CFBundleShortVersionString "$TMP/unzipped/$PLIST")" = "$VERSION" ] ||
+unpacked="$TMP/unzipped/$NAME.app"
+codesign --verify --strict "$unpacked" || die "the app in $ZIP does not verify"
+[ "$(plist CFBundleShortVersionString "$unpacked/Contents/Info.plist")" = "$VERSION" ] ||
   die "the app in $ZIP is not version $VERSION"
 
-(cd dist && shasum -a 256 "$NAME-$VERSION.dmg" "$NAME-$VERSION.zip") > "$SUMS"
+(cd "$downloads" && shasum -a 256 "$NAME-$VERSION.dmg" "$NAME-$VERSION.zip") > "$SUMS"
 # The same two files under names without the version: releases/latest/download/Notch.dmg always leads to the newest.
-cp "$DMG" "dist/$NAME.dmg"
-cp "$ZIP" "dist/$NAME.zip"
+cp "$DMG" "$downloads/$NAME.dmg"
+cp "$ZIP" "$downloads/$NAME.zip"
 
 # The release notes: this version's part of CHANGELOG.md, how to open the app the first time, the sums.
 MIN=$(plist LSMinimumSystemVersion "$PLIST")
@@ -114,9 +140,27 @@ $(cat "$SUMS")
 \`\`\`
 EOF
 
+# Preserve the previous set until every new download has verified. Each replacement is a
+# same-volume rename so a consumer always sees a complete file.
+for source in "$downloads"/*; do
+    asset=${source##*/}
+    if [ -e "dist/$asset" ] || [ -L "dist/$asset" ]; then
+        [ -f "dist/$asset" ] && [ ! -L "dist/$asset" ] || die "unexpected download destination dist/$asset"
+        cp -p "dist/$asset" "$TMP/previous/$asset"
+    fi
+done
+for source in "$downloads"/*; do
+    asset=${source##*/}
+    touch "$TMP/replacing/$asset"
+    mv -f "$source" "dist/$asset"
+done
+ZIP="dist/${ZIP##*/}"
+DMG="dist/${DMG##*/}"
+SUMS="dist/${SUMS##*/}"
+NOTES="dist/${NOTES##*/}"
 echo
 cat "$SUMS"
 echo
 echo "release: $NAME $VERSION (build $BUILD) is in dist/. Check it, then publish by hand:"
 echo "  git push origin $TAG"
-echo "  gh release create $TAG \"$DMG\" \"$ZIP\" \"dist/$NAME.dmg\" \"dist/$NAME.zip\" \"$SUMS\" --title \"$NAME $VERSION\" --notes-file \"$NOTES\""
+echo "  gh release create $TAG \"$DMG\" \"$ZIP\" \"$ZIP.sig\" \"dist/$NAME.dmg\" \"dist/$NAME.zip\" \"$SUMS\" --title \"$NAME $VERSION\" --notes-file \"$NOTES\""

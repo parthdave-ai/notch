@@ -8,21 +8,31 @@ import Carbon.HIToolbox
     static let tools = ["SHOT", "TEXT", "REC", "DICT"]
     static var actions: [String: @MainActor () -> Void] = [:]   // what each tool's shortcut runs; set once at launch
     private(set) static var taken: Set<String> = []   // tools whose keys macOS refused at the last `apply`; Settings says SHORTCUT TAKEN under them
-    private static var registered: [EventHotKeyRef?] = []
+    private static var registered: [EventHotKeyRef] = []
     private static var listening = false
     private static let signature: OSType = 0x4E544348   // NTCH
 
     /// The stored text in its three parts. Only the first two commas divide it, so the label may hold
     /// a comma of its own: a shortcut on the comma key is stored as "43,6144,⌃⌥,".
     /// Until a tool's shortcut is changed, it is the standard one that Prefs registers at launch.
-    private static func stored(_ tool: String) -> [Substring] {
-        (UserDefaults.standard.string(forKey: Prefs.shortcut(tool)) ?? "").split(separator: ",", maxSplits: 2, omittingEmptySubsequences: false)
+    private static func stored(_ tool: String, in settings: UserDefaults) -> (code: UInt32, modifiers: UInt32, label: String)? {
+        let parts = (settings.string(forKey: Prefs.shortcut(tool)) ?? "").split(separator: ",", maxSplits: 2, omittingEmptySubsequences: false)
+        let supported = UInt32(controlKey | optionKey | shiftKey | cmdKey)
+        guard parts.count == 3, !parts[2].isEmpty, let code = UInt16(parts[0]), let modifiers = UInt32(parts[1]),
+              modifiers != 0, (modifiers & ~supported) == 0 else { return nil }
+        return (UInt32(code), modifiers, String(parts[2]))
     }
 
     /// How a tool's shortcut reads in Settings, e.g. "⌃⌥S".
     static func label(_ tool: String) -> String {
-        let parts = stored(tool)
-        return parts.count == 3 ? String(parts[2]) : ""
+        stored(tool, in: .standard)?.label ?? ""
+    }
+
+    /// The key Carbon should reserve. A hidden tool keeps its saved binding available for later.
+    static func registration(for tool: String, in settings: UserDefaults = .standard) -> (code: UInt32, modifiers: UInt32)? {
+        let hidden = Prefs.switchedOff(settings.string(forKey: Prefs.hidden) ?? "")
+        guard !hidden.contains(tool), let binding = stored(tool, in: settings) else { return nil }
+        return (binding.code, binding.modifiers)
     }
 
     /// Stores a new shortcut from a key press and puts it to work at once.
@@ -40,7 +50,8 @@ import Carbon.HIToolbox
                      kVK_ForwardDelete: "FORWARD DELETE", kVK_ANSI_KeypadEnter: "ENTER",
                      kVK_Home: "HOME", kVK_End: "END", kVK_PageUp: "PAGE UP", kVK_PageDown: "PAGE DOWN",
                      kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓"]
-        var key = named[Int(event.keyCode)] ?? (event.charactersIgnoringModifiers ?? "?").uppercased()
+        var key = named[Int(event.keyCode)] ?? (event.charactersIgnoringModifiers ?? "").uppercased()
+        if key.isEmpty { key = "KEY \(event.keyCode)" }
         if let code = key.unicodeScalars.first?.value, (0xF704...0xF726).contains(code) { key = "F\(code - 0xF703)" }   // Cocoa represents F1 through F35 as private characters
         let modifiers = held.reduce(0) { $0 | $1.1 }
         let signs = held.count == 4 ? "⇪" : held.map(\.2).joined()   // all four at once is the hyper key: Caps Lock
@@ -79,16 +90,16 @@ import Carbon.HIToolbox
         clear()
         taken = []
         for (index, tool) in tools.enumerated() {
-            let parts = stored(tool)
-            guard parts.count >= 2, let code = UInt32(parts[0]), let mods = UInt32(parts[1]) else { continue }
+            guard let binding = registration(for: tool) else { continue }
             var ref: EventHotKeyRef?
-            let status = RegisterEventHotKey(code, mods, EventHotKeyID(signature: signature, id: UInt32(index)), GetEventDispatcherTarget(), 0, &ref)
+            let status = RegisterEventHotKey(binding.code, binding.modifiers, EventHotKeyID(signature: signature, id: UInt32(index)), GetEventDispatcherTarget(), 0, &ref)
             // Refused, so these keys will do nothing: an earlier tool here already has them, or macOS would not allow them.
             if status != noErr {
                 taken.insert(tool)
                 Log.failed(.keys, "macOS refused a shortcut", code: Int(status))
+            } else if let ref {
+                registered.append(ref)
             }
-            registered.append(ref)
         }
     }
 }

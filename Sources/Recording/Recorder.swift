@@ -15,26 +15,35 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
     private var inputs: [SCStreamOutputType: AVAssetWriterInput] = [:]   // what the file will hold: picture, sound, microphone
     private var writer: AVAssetWriter?
-    private var url: URL?
+    private var recordingFile: RecordingCopy.PendingRecording?
     private var tracks: [SCStreamOutputType: AVAssetWriterInput.SampleBufferReceiver] = [:]
     private var began = CMTime.positiveInfinity   // the moment START was pressed; nothing older goes into the file
     private var first: CMSampleBuffer?            // the newest picture from before START; it opens the file
     private var frames = RecordingFrameOrder()
     private var held: CMTime?                     // when the pause under way began; nil while recording
     private var gap = CMTime.zero                 // the time spent paused so far: taken off every timestamp written after
+    private var callAudio: CallAudio?
+    private var microphoneClockOffset: CMTime?
+    private let microphoneArrival = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
+    private var pendingAudio = [CMSampleBuffer]()
+    private var audioFailure: Error?
     private var metered = SCStreamOutputType.audio
     private let peak = OSAllocatedUnfairLock(initialState: Float(0))
     private let lost = OSAllocatedUnfairLock<(() -> Void)?>(initialState: nil)   // called if the system ends the capture by itself
 
-    /// Starts watching `region`. `sound` adds what the Mac is playing, `mic` the microphone (as a second
-    /// sound track). `keeping` lists Notch windows that belong in the picture; see `Region.source`.
+    /// Starts watching `region`. When SOUND and MIC are both enabled they share one playback track.
+    /// `keeping` lists Notch windows that belong in the picture; see `Region.source`.
     /// The quality and frame rate come from the settings "quality" (SMALL, BALANCED, SHARP) and "fps" (30, 60).
     func prepare(_ region: Region, in content: SCShareableContent, keeping: [Int], mic: Bool, sound: Bool, lost: @escaping () -> Void) async throws {
-        let (filter, config) = try region.source(in: content, keeping: keeping)
+        let source = try region.source(in: content, keeping: keeping)
+        try await prepare(source: source, mic: mic, sound: sound, lost: lost)
+    }
+
+    func prepare(source: (filter: SCContentFilter, config: SCStreamConfiguration), mic: Bool, sound: Bool, lost: @escaping () -> Void) async throws {
+        let (filter, config) = source
         let settings = UserDefaults.standard
         let preset = RecordingQuality(saved: settings.string(forKey: Prefs.quality))
         preset.sizeOutput(config)
-        let quality = preset.encoding
         let fps: Int32 = settings.integer(forKey: Prefs.fps) == 30 ? 30 : 60
         config.minimumFrameInterval = CMTime(value: 1, timescale: fps)
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange   // the encoder's own format, so nothing is converted
@@ -47,32 +56,48 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         // Resolve the input at stream creation: a call may have started since the strip was shown.
         try RecordingMicrophone.configure(config, enabled: mic)
 
-        inputs = [.screen: Self.videoInput(width: config.width, height: config.height, quality: quality.picture, fps: fps)]
+        let types = configureInputs(width: config.width, height: config.height, preset: preset, fps: fps, mic: mic, sound: sound)
+        let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        for type in types { try stream.addStreamOutput(self, type: type, sampleHandlerQueue: queue) }
+        self.lost.withLock { $0 = lost }
+        do {
+            try await stream.startCapture()
+            // Even silence produces PCM. Confirm a real input callback before showing the clock.
+            if mic {
+                let deadline = ContinuousClock.now + .seconds(3)
+                while microphoneArrival.withLock({ $0 == nil }) {
+                    guard ContinuousClock.now < deadline else { throw RecordingMicrophone.Unavailable() }
+                    try await Task.sleep(for: .milliseconds(25))
+                }
+            }
+        } catch {
+            self.lost.withLock { $0 = nil }
+            try? await stream.stopCapture()
+            throw error
+        }
+        self.stream = stream
+    }
+
+    /// Create the file's tracks and return the distinct capture outputs that feed them.
+    func configureInputs(width: Int, height: Int, preset: RecordingQuality, fps: Int32, mic: Bool, sound: Bool) -> Set<SCStreamOutputType> {
+        let quality = preset.encoding
+        inputs = [.screen: Self.videoInput(width: width, height: height, quality: quality.picture, fps: fps)]
         func track(_ codec: AudioFormatID, channels: Int, bitrate: Int) -> AVAssetWriterInput {
             AVAssetWriterInput(mediaType: .audio, outputSettings: [
                 AVFormatIDKey: codec, AVSampleRateKey: 48000, AVNumberOfChannelsKey: channels, AVEncoderBitRateKey: bitrate,
             ])
         }
-        if sound { inputs[.audio] = track(quality.codec, channels: 2, bitrate: quality.sound) }
-        if mic { inputs[.microphone] = track(kAudioFormatMPEG4AAC, channels: 1, bitrate: quality.voice) }
+        callAudio = sound && mic ? CallAudio() : nil
+        microphoneClockOffset = nil
+        microphoneArrival.withLock { $0 = nil }
+        if sound { inputs[.audio] = track(callAudio == nil ? quality.codec : kAudioFormatMPEG4AAC, channels: 2, bitrate: quality.sound) }
+        if mic && !sound { inputs[.microphone] = track(kAudioFormatMPEG4AAC, channels: 1, bitrate: quality.voice) }
         metered = mic ? .microphone : .audio
 
-        let stream = SCStream(filter: filter, configuration: config, delegate: self)
-        for (type, input) in inputs {
-            // Tells the file its data arrives live. Without it the file waits for sound before taking a
-            // picture and frames get refused. macOS 27 retired this property while the new calls in `start`
-            // still depend on it; built for macOS 26, it compiles without a warning.
-            input.expectsMediaDataInRealTime = true
-            try stream.addStreamOutput(self, type: type, sampleHandlerQueue: queue)
-        }
-        self.lost.withLock { $0 = lost }
-        do {
-            try await stream.startCapture()
-        } catch {
-            self.lost.withLock { $0 = nil }
-            throw error
-        }
-        self.stream = stream
+        for input in inputs.values { input.expectsMediaDataInRealTime = true }
+        var types = Set(inputs.keys)
+        if mic { types.insert(.microphone) }
+        return types
     }
 
     private static func videoInput(width: Int, height: Int, quality: Double, fps: Int32) -> AVAssetWriterInput {
@@ -96,17 +121,18 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     /// Begins the file at `url`, counting from this very moment. Call it after `prepare` has returned.
-    func start(to url: URL) async throws {
-        let now = CMClockGetTime(CMClockGetHostTimeClock())
+    func start(to url: URL, at now: CMTime = CMClockGetTime(CMClockGetHostTimeClock())) async throws {
         try queue.sync {
-            let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+            let recordingFile = try RecordingCopy.PendingRecording(for: url)
+            let writer = try AVAssetWriter(outputURL: recordingFile.file, fileType: .mp4)
             let tracks = try inputs.mapValues { try writer.checkedReceiver(for: $0) }
             try writer.start()
             writer.startSession(atSourceTime: now)
             self.writer = writer
-            self.url = url
+            self.recordingFile = recordingFile
             self.tracks = tracks
             began = now
+            callAudio?.start(at: now)
             _ = opened()
         }
     }
@@ -116,7 +142,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         queue.sync {
             guard held == nil else { return }
             _ = opened()
-            held = CMClockGetTime(CMClockGetHostTimeClock())
+            let now = CMClockGetTime(CMClockGetHostTimeClock())
+            finishAudio(at: now)
+            held = now
         }
     }
 
@@ -129,6 +157,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             gap = gap + (now - held)
             began = now
             self.held = nil
+            callAudio?.start(at: now)
             _ = opened()
         }
     }
@@ -142,8 +171,34 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
+    var microphoneStalled: Bool {
+        microphoneArrival.withLock { $0.map { $0.duration(to: .now) > .seconds(3) } ?? false }
+    }
+
     func stream(_: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        receive(sample, type)
+    }
+
+    func receive(_ incoming: CMSampleBuffer, _ type: SCStreamOutputType) {
+        var sample = incoming
         guard sample.isValid, sample.presentationTimeStamp.isNumeric else { return }
+        if type == .microphone {
+            guard sample.numSamples > 0, sample.formatDescription?.audioStreamBasicDescription?.mFormatID == kAudioFormatLinearPCM else { return }
+            if microphoneClockOffset == nil {
+                let now = CMClockGetTime(CMClockGetHostTimeClock())
+                // Some input devices use their own time origin. Anchor those once, preserving sample spacing.
+                let delta = now - sample.presentationTimeStamp
+                let duration = sample.duration.isNumeric ? sample.duration : .zero
+                microphoneClockOffset = abs(delta.seconds) > 5 ? delta - duration : .zero
+            }
+            if let offset = microphoneClockOffset, offset != .zero {
+                guard let aligned = try? CMSampleBuffer(copying: sample, withNewTiming: sample.sampleTimingInfos().map {
+                    CMSampleTimingInfo(duration: $0.duration, presentationTimeStamp: $0.presentationTimeStamp + offset, decodeTimeStamp: .invalid)
+                }) else { return }
+                sample = aligned
+            }
+            microphoneArrival.withLock { $0 = .now }
+        }
         if type == .screen {
             // Skip the "nothing changed" notices; they carry no picture.
             let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first
@@ -167,8 +222,42 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             let loudest = min(top, 1)
             peak.withLock { $0 = max($0, loudest) }
         }
+        if let callAudio, type != .screen, writer != nil, held == nil {
+            do { try callAudio.append(sample, microphone: type == .microphone, emit: enqueueAudio) }
+            catch { audioFailed(error) }
+            return
+        }
         guard held == nil, sample.presentationTimeStamp >= began else { return }   // sound from before START, or from a pause, is dropped
         write(sample, type)
+    }
+
+    private func audioFailed(_ error: Error) {
+        guard audioFailure == nil else { return }
+        audioFailure = error
+        Log.failed(.recording, "the call audio could not be written", error: error)
+        notifyStop()
+    }
+
+    private func finishAudio(at end: CMTime) {
+        do { try callAudio?.finish(at: end, emit: enqueueAudio) }
+        catch { audioFailed(error) }
+    }
+
+    private func enqueueAudio(_ sample: CMSampleBuffer) throws {
+        if let audioFailure { throw audioFailure }
+        // Store movie timestamps now so a retry after Resume keeps the preceding segment's timing.
+        var timed = sample
+        if gap != .zero {
+            timed = try CMSampleBuffer(copying: sample, withNewTiming: sample.sampleTimingInfos().map {
+                CMSampleTimingInfo(duration: $0.duration, presentationTimeStamp: $0.presentationTimeStamp - gap, decodeTimeStamp: .invalid)
+            })
+        }
+        pendingAudio.append(timed)
+        guard let receiver = tracks[.audio] else { throw AVError(.invalidSourceMedia) }
+        while let next = pendingAudio.first, try receiver.appendImmediately(CMReadySampleBuffer(unsafeBuffer: next)) {
+            pendingAudio.removeFirst()
+        }
+        if pendingAudio.count > 64 { throw AudioFailure.writerBackpressure }
     }
 
     /// Puts the picture from just before START into the file as its first frame, stamped with the START
@@ -216,6 +305,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         if let handler { DispatchQueue.main.async(execute: handler) }
     }
 
+    private enum AudioFailure: Error { case writerBackpressure }
+    struct PartialAudio: Error { let file: URL; let cause: Error }
+
     /// Ends the recording. Returns the finished file, or nil if nothing playable was made
     /// (which is also how a prepared recording that was never started is called off).
     func stop() async throws -> URL? {
@@ -223,16 +315,24 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         lost.withLock { $0 = nil }
         try? await stream?.stopCapture()
         stream = nil
-        let (writer, rolled): (AVAssetWriter?, Bool) = queue.sync {
-            defer { self.writer = nil; tracks = [:]; first = nil; began = .positiveInfinity; frames = RecordingFrameOrder(); held = nil; gap = .zero }
-            guard let writer = self.writer else { return (nil, false) }
-            if writer.status == .writing, held == nil { _ = opened() }   // a picture cached during a pause belongs only in a resumed recording
-            guard writer.status == .writing else { return (writer, false) }
-            if frames.hasPicture { writer.endSession(atSourceTime: (held ?? end) - gap) }   // keep the last frame on screen until the moment of stopping, or of the pause it stopped in
-            tracks.values.forEach { $0.finish() }
-            return (writer, frames.hasPicture)
+        let finished: (writer: AVAssetWriter, file: RecordingCopy.PendingRecording, end: CMTime, picture: Bool)? = queue.sync {
+            guard let writer = self.writer, let file = recordingFile else { return nil }
+            if writer.status == .writing, held == nil {
+                _ = opened()
+                finishAudio(at: end)
+            }
+            self.writer = nil
+            recordingFile = nil
+            began = .positiveInfinity
+            return (writer, file, (held ?? end) - gap, frames.hasPicture && writer.status == .writing)
         }
-        guard let writer else { return nil }
+        guard let (writer, file, movieEnd, rolled) = finished else { return nil }
+        defer {
+            queue.sync {
+                tracks = [:]; first = nil; held = nil; gap = .zero
+                frames = RecordingFrameOrder(); pendingAudio = []; audioFailure = nil
+            }
+        }
         guard rolled else {   // no picture ever arrived; cancelling also removes the empty file
             if let error = writer.error {
                 Log.failed(.recording, "a recording's file could not be written", error: error)
@@ -242,11 +342,32 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             Log.failed(.recording, "a recording got no picture")
             return nil
         }
+        var incompleteAudio = audioFailure
+        // A live receiver may have refused the last block temporarily. Finish the other tracks
+        // so the writer can interleave and accept the queued audio before ending the session.
+        if !pendingAudio.isEmpty, let audio = tracks[.audio] {
+            for (type, track) in tracks where type != .audio { track.finish() }
+            do { for sample in pendingAudio { try await audio.append(CMReadySampleBuffer(unsafeBuffer: sample)) } }
+            catch { incompleteAudio = error }
+            if writer.status == .writing { writer.endSession(atSourceTime: movieEnd); audio.finish() }
+        } else {
+            writer.endSession(atSourceTime: movieEnd)
+            tracks.values.forEach { $0.finish() }
+        }
         await writer.finishWriting()
         if writer.status != .completed, let error = writer.error {
             Log.failed(.recording, "a recording's file could not be finished", error: error)
             throw error
         }
-        return writer.status == .completed ? url : nil
+        guard writer.status == .completed else { return nil }
+        let saved: URL
+        do { saved = try file.publish() }
+        catch {
+            Log.failed(.recording, "the finished movie could not be moved to its Desktop filename", error: error)
+            if let incompleteAudio { throw PartialAudio(file: file.file, cause: incompleteAudio) }
+            return file.file
+        }
+        if let incompleteAudio { throw PartialAudio(file: saved, cause: incompleteAudio) }
+        return saved
     }
 }

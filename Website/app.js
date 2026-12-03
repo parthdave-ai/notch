@@ -114,6 +114,7 @@ function player(scene, once = false) {
 const Turns = (() => {
   const list = [], held = new WeakSet();
   let cur = null, near = null, queued = 0;
+  const canPlay = () => !document.hidden && !reduced();
   const viewH = () => window.innerHeight || document.documentElement.clientHeight;
   // A window this small is lab/shot.mjs resizing the page for a capture, never a person: the turn stays where it is.
   // (It goes when lab/ goes: the README's list before publishing.)
@@ -131,7 +132,7 @@ const Turns = (() => {
   // A scene whose own code throws must not stop the others: its error is reported and the turn goes on.
   const safe = f => { try { f(); } catch (e) { console.error(e); } };
   function give(rec) {
-    if (rec === cur || reduced()) return;
+    if (rec === cur || !canPlay()) return;
     const was = cur;
     cur = rec;
     if (was) { safe(was.halt); if (was.still) safe(() => was.still()); }
@@ -139,7 +140,7 @@ const Turns = (() => {
   }
   function pick() {
     queued = 0;
-    if (tiny() || reduced()) return;
+    if (tiny() || !canPlay()) return;
     const h = viewH(), was = near;
     let best = null, bestD = Infinity, atNear = null, atCur = null;
     for (const rec of list) {
@@ -173,7 +174,7 @@ const Turns = (() => {
     if (find(p)) return;
     const go = p.start.bind(p), halt = p.stop.bind(p);
     const rec = { root, p, still, go, halt, sec: root.closest('section') };
-    p.start = () => { if (cur === rec && !held.has(p) && !reduced()) go(); };   // any other call to start (a pointer leaving, the scene's own code) waits for its turn
+    p.start = () => { if (cur === rec && !held.has(p) && canPlay()) go(); };   // any other call to start (a pointer leaving, the scene's own code) waits for its turn
     p.looped = () => looped(rec);
     list.push(rec);
     if (still) safe(still);
@@ -192,17 +193,20 @@ const Turns = (() => {
     held.delete(p);
     const rec = find(p);
     if (!rec) return;
-    if (rec === cur && !reduced() && where(rec, viewH())) safe(rec.go);
+    if (rec === cur && canPlay() && where(rec, viewH())) safe(rec.go);
     schedule();
   }
   // Motion off (the device's setting or the page's switch): everything stops, the scene that was playing on its still frame.
   // On again: the scene nearest the middle starts.
-  onMotion(still => {
-    if (!still) { schedule(); return; }
-    list.forEach(r => safe(r.halt));
-    if (cur && cur.still) { const c = cur; safe(() => c.still()); }
+  function updatePlayback() {
+    if (canPlay()) { schedule(); return; }
+    const previous = cur;
     cur = near = null;
-  });
+    list.forEach(r => safe(r.halt));
+    if (previous && previous.still) safe(() => previous.still());
+  }
+  onMotion(updatePlayback);
+  document.addEventListener('visibilitychange', updatePlayback);
   addEventListener('scroll', schedule, { passive: true });
   addEventListener('resize', schedule);
   addEventListener('load', schedule);

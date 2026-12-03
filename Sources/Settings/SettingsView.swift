@@ -1,9 +1,11 @@
 import SwiftUI
+import ServiceManagement
 
 /// Settings shares the app's controllers and preferences across pages.
 struct SettingsView: View {
     let transcribe: Transcribe
     let dictation: Dictation
+    let updates: AppUpdates
     private enum Page: String, CaseIterable {
         case notch = "Notch", speech = "Speech", recording = "Recording"
         case snapping = "Window Snapping", hyperKey = "Hyper Key", shortcuts = "Shortcuts", system = "System"
@@ -25,8 +27,7 @@ struct SettingsView: View {
     private var switchedOff: Set<String> { Prefs.switchedOff(offNames) }
     @AppStorage(Prefs.quality) private var quality = "BALANCED"   // the recorder reads these two when a recording is set up
     @AppStorage(Prefs.fps) private var fps = 60
-    @State private var login = false
-    @State private var loginNeedsApproval = false
+    @State private var loginStatus = SMAppService.Status.notRegistered
     @State private var loginChangeFailed = false
     @State private var setting: String?   // the tool whose shortcut is waiting for a key press
     @State private var keys: Any?         // the watcher for that key press
@@ -46,7 +47,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.incognito) private var incognito = false   // dictation and TEXT show nothing and make no sound
     @State private var looking = true     // the window is open, so what can change outside it is read again every second
     @State private var states: [Permissions.Kind: String] = [:]
-    @State private var reported = false   // COPY REPORT was pressed since the window last came to the front
+    @State private var reportMessage: String?
 
     // What Settings calls a part where that is not just its name (the parts are `Parts`), and each shortcut (`Hotkeys.tools`).
     private let labels = ["MEM": "MEMORY", "TEMP": "TEMPERATURE", "FAN": "FAN / SWAP", "BAT": "BATTERY", "REC": "RECORD", "DICT": "DICTATE", "SCRIBE": "TRANSCRIBE", "CAM": "MIRROR", "TOP": "FREE"]
@@ -74,7 +75,7 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
             guard !(note.object is NSPanel) else { return }   // this window came to the front: every other window Notch puts up is a floating panel
             looking = true
-            reported = false
+            reportMessage = nil
         }
         // Closing the window or clicking away while a row waits for keys puts the old shortcuts back to work.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in if setting != nil { listen(for: nil) } }
@@ -106,7 +107,8 @@ struct SettingsView: View {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(page == item ? .isSelected : [])
                 }
-                Spacer()
+                Spacer(minLength: 12)
+                quitButton
             }
             .padding(10).frame(width: 191)
             Rectangle().fill(unlit).frame(width: 0.5)
@@ -144,6 +146,8 @@ struct SettingsView: View {
                         case .shortcuts:
                             shortcuts
                         case .system:
+                            updateSettings
+                            rule
                             system
                             rule
                             permissions
@@ -157,6 +161,34 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 15).padding(.vertical, 12)
         }
+    }
+
+    private var quitButton: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return Button { NSApp.terminate(nil) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "power")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(red)
+                    .accessibilityHidden(true)
+                Text("Quit \(AppInfo.name)").font(mono(13).weight(.semibold))
+                Spacer(minLength: 4)
+                Text("⌘Q").font(mono(11)).foregroundStyle(.white.opacity(0.78)).accessibilityHidden(true)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .background {
+                shape.fill(.clear)
+                    .glassEffect(.regular.interactive(), in: shape)
+                    .overlay { shape.fill(.black.opacity(0.46)) }
+                    .overlay { shape.strokeBorder(.white.opacity(0.32), lineWidth: 1) }
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Quit \(AppInfo.name)")
+        .help("Quit \(AppInfo.name) (⌘Q)")
     }
 
     /// The top of the left pane: a switch for each part of the panel.
@@ -184,18 +216,31 @@ struct SettingsView: View {
         }
     }
 
-    /// COPY REPORT, and the app's version, at the bottom.
+    /// COPY REPORT keeps diagnostics on the clipboard.
     @ViewBuilder private var report: some View {
         // What this Mac is and how the app is set up, as plain text to paste into an issue on GitHub. It only goes on the clipboard.
         row {
-            Clipboard.put(Report.text(.current(tempKeys: SMC.found, parts: Parts.gauges + Parts.tools)), incognito: false)
-            reported = true
+            let count = Clipboard.put(Report.text(.current(tempKeys: SMC.found, parts: Parts.gauges + Parts.tools)), incognito: false)
+            reportMessage = count == nil ? "COULD NOT COPY REPORT · TRY AGAIN" : "ON THE CLIPBOARD · NOTHING SENT"
         } label: {
             Text("COPY REPORT")
         }
-        // The version, or once the report is copied, where it went. The one line takes turns, so the key above it never
-        // moves from under the pointer. Padded as a row is, so it lines up with QUIT.
-        caption(Text(reported ? "ON THE CLIPBOARD · NOTHING SENT" : AppInfo.versionLine)).padding(.leading, 8).padding(.vertical, 5)
+        if let reportMessage { caption(Text(reportMessage)).padding(.leading, 8) }
+    }
+
+    @ViewBuilder private var updateSettings: some View {
+        row { if updates.ready == nil { updates.check() } else { updates.install() } } label: {
+            Text(updates.ready == nil ? "CHECK FOR UPDATES" : "INSTALL AND RESTART")
+            Spacer()
+            Text(AppInfo.versionLine)
+        }
+        .disabled(updates.busy)
+        .accessibilityLabel(updates.ready == nil ? "Check for updates" : "Install update and restart")
+        row(on: updates.automatic) { updates.setAutomatic(!updates.automatic) } label: {
+            lamp(updates.automatic)
+            Text("AUTOMATIC UPDATES")
+        }
+        if let message = updates.message { note(Text(message)) }
     }
 
     /// A shortcut for each tool.
@@ -238,12 +283,15 @@ struct SettingsView: View {
             locked = paste && !Permissions.trusted(ask: true)
         }
         if locked { note(Text("NEEDS ACCESSIBILITY PERMISSION")) }
-        switchRow("Mute the Mac while dictating", on: muteMac) { muteMac.toggle() }
+        switchRow("Mute the Mac while dictating", on: muteMac) {
+            muteMac.toggle()
+            dictation.updateMuting()
+        }
         if hear { note(Text("NOT WHILE HEARING THE MAC")) }
         switchRow("Remove background noise", on: clean) { clean.toggle() }
         switchRow("Include the Mac’s audio", on: hear) {
             hear.toggle()
-            if hear { Quiet.end(); MacSound.ask() } else { MacSound.stop() }
+            dictation.setHearing(hear)
             deaf = hear && MacSound.allowed() == false
         }
         if deaf { note(Text("NEEDS SYSTEM AUDIO PERMISSION")) }
@@ -251,31 +299,31 @@ struct SettingsView: View {
 
     /// How a recording is made: its quality and frames a second.
     @ViewBuilder private var recording: some View {
-        choice("QUALITY", RecordingQuality.allCases.map(\.rawValue), quality) { quality = $0 }
-        note(Text(RecordingQuality(saved: quality).resolutionLabel), lamp: false)
+        let effective = RecordingQuality(saved: quality)
+        choice("QUALITY", RecordingQuality.allCases.map(\.rawValue), effective.rawValue) { quality = $0 }
+        note(Text(effective.resolutionLabel), lamp: false)
             .help("The size limits rotate for portrait selections. Smaller selections keep their native resolution.")
-        choice("FRAMES / SEC", ["30", "60"], "\(fps)") { fps = Int($0) ?? 60 }
+        choice("FRAMES / SEC", ["30", "60"], fps == 30 ? "30" : "60") { fps = Int($0) ?? 60 }
     }
 
-    /// Starting at login, the app's own sounds, INCOGNITO, and quitting.
+    /// Starting at login, the app's own sounds and INCOGNITO.
     @ViewBuilder private var system: some View {
         // Only a copy in an Applications folder is opened at login (`LoginItem`).
-        row(on: login || loginNeedsApproval) {
-            let requested = !(login || loginNeedsApproval)
-            _ = LoginItem.set(requested)
-            refreshLogin()
-            loginChangeFailed = requested != login && !loginNeedsApproval
+        let registered = LoginItem.requested(loginStatus)
+        row(on: registered) {
+            loginStatus = LoginItem.set(!registered)
+            loginChangeFailed = LoginItem.requested(loginStatus) == registered
         } label: {
-            lamp(login || loginNeedsApproval)
+            lamp(registered)
             Text("START AT LOGIN")
         }
-        .disabled(!AppInfo.inApplications && !login && !loginNeedsApproval)
-        if loginNeedsApproval {
+        .disabled(!AppInfo.inApplications && !registered)
+        if loginChangeFailed { note(Text("MACOS COULD NOT CHANGE THE LOGIN ITEM")) }
+        if loginStatus == .requiresApproval {
             row { LoginItem.openSettings() } label: {
                 Label("Approve in Login Items…", systemImage: "arrow.up.right.square")
             }
-        } else if !AppInfo.inApplications && !login { note(Text("MOVE TO APPLICATIONS FIRST")) }
-        else if loginChangeFailed { note(Text("MACOS COULD NOT CHANGE THE LOGIN ITEM")) }
+        } else if !AppInfo.inApplications && !registered { note(Text("MOVE TO APPLICATIONS FIRST")) }
         row(on: effects) {
             effects.toggle()
             if effects { Sound.prepare() }
@@ -291,7 +339,6 @@ struct SettingsView: View {
             Spacer()
             Text("DICTATE · TEXT")
         }
-        row { NSApp.terminate(nil) } label: { Text("QUIT \(AppInfo.name.uppercased())") }
     }
 
     private func switchRow(_ label: String, on: Bool, change: @escaping () -> Void) -> some View {
@@ -326,6 +373,8 @@ struct SettingsView: View {
             var off = switchedOff
             if off.remove(name) == nil { off.insert(name) }
             withAnimation(spring) { offNames = off.sorted().joined(separator: ",") }
+            if name == "DICT", off.contains(name) { dictation.switchedOff() }
+            if Hotkeys.tools.contains(name) { Hotkeys.apply() }
         } label: {
             lamp(shown)
             if glyph { Glyph(name: name) }
@@ -433,10 +482,8 @@ struct SettingsView: View {
 
     private func refreshLogin() {
         let status = LoginItem.status
-        let enabled = status == .enabled
-        if enabled != login { loginChangeFailed = false }
-        login = enabled
-        loginNeedsApproval = status == .requiresApproval
+        if status != loginStatus { loginChangeFailed = false }
+        loginStatus = status
     }
 
     /// Where each permission stands now, as the word the block shows: ON, OFF, NOT ASKED, or UNKNOWN. Asks nothing.

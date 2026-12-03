@@ -27,9 +27,9 @@ enum Watchdog {
     }
 
     private static func tick() {
-        guard Hyper.remapped || Swipe.running else { watching = false; return }
+        guard Hyper.remapped || Swipe.requested else { watching = false; return }
         check()
-        if Hyper.remapped || Swipe.running {
+        if Hyper.remapped || Swipe.requested {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: tick)
         } else {
             watching = false
@@ -37,7 +37,8 @@ enum Watchdog {
     }
 
     private static func check() {
-        guard Hyper.remapped || Swipe.running, !allowed() else { return }
+        // macOS can disable the port before delivering the permission notification.
+        guard Hyper.remapped || Swipe.requested, !allowed() else { return }
         Hyper.stop()
         Swipe.stop()
         Log.failed(.keys, "Accessibility permission was removed, so the hyper key and swiping were switched off")

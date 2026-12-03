@@ -6,7 +6,20 @@ enum Launch {
     /// Another copy of Notch that is running now: the same app id, another program. Nil when this is the only one.
     /// Two copies would fight over Caps Lock, the Mac's sound and the shortcuts, so main.swift keeps the first one.
     static func otherCopy() -> NSRunningApplication? {
-        NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.id).first { $0.processIdentifier != getpid() }
+        let current = NSRunningApplication.current
+        return NSRunningApplication.runningApplications(withBundleIdentifier: AppInfo.id).first {
+            !$0.isTerminated && shouldYield(to: $0.processIdentifier, policy: $0.activationPolicy,
+                                           launched: $0.launchDate, currentPID: current.processIdentifier,
+                                           currentLaunch: current.launchDate)
+        }
+    }
+
+    /// A helper has no UI to reopen. When two GUI copies launch together, only the later one yields.
+    static func shouldYield(to pid: pid_t, policy: NSApplication.ActivationPolicy, launched: Date?,
+                            currentPID: pid_t, currentLaunch: Date?) -> Bool {
+        guard pid != currentPID, policy != .prohibited else { return false }
+        if let launched, let currentLaunch, launched != currentLaunch { return launched < currentLaunch }
+        return pid < currentPID
     }
 
     /// The first reading after installing Notch or updating macOS makes the system build its text model, which takes

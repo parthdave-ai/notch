@@ -19,7 +19,7 @@ enum Report {
         var partsOn: [String]                               // the parts the panel shows, in its order
         var switchesOn: [String]                            // Settings' switches that are on: HYPER, PASTE, LOGIN…
         var quality: String, fps: Int                       // how recordings are made
-        var options: [String]                               // a recording's options that are on: CAM, MIC, SOUND, CLICKS
+        var options: [String]                               // options enabled by default for a new recording
         var crash: String?                                  // the newest crash report's file name
     }
 
@@ -102,8 +102,15 @@ extension Report.Facts {
             permissions: Dictionary(uniqueKeysWithValues: Permissions.Kind.allCases.compactMap { kind in Permissions.state(of: kind).map { (kind, $0) } }),
             partsOn: parts.filter { !off.contains($0) },
             switchesOn: switches.filter { settings.bool(forKey: $0.1) }.map(\.0) + (SMAppService.mainApp.status == .enabled ? ["LOGIN"] : []),
-            quality: settings.string(forKey: Prefs.quality) ?? "", fps: settings.integer(forKey: Prefs.fps),
-            options: ["CAM", "MIC", "SOUND", "CLICKS"].filter { settings.bool(forKey: Prefs.option($0)) },
+            quality: RecordingQuality(saved: settings.string(forKey: Prefs.quality)).rawValue,
+            fps: settings.integer(forKey: Prefs.fps) == 30 ? 30 : 60,
+            options: recordingOptions(in: settings),
             crash: Report.newestCrash())
+    }
+
+    static func recordingOptions(in settings: UserDefaults) -> [String] {
+        let order = ["CAM", "MIC", "SOUND", "CLICKS"]
+        let on = Prefs.rememberedRecordingOptions(order, in: settings)
+        return order.filter(on.contains)
     }
 }

@@ -1,5 +1,4 @@
 import AppKit
-import IOKit.ps
 
 /// The panel reads a published snapshot. Kernel, sensor, and process calls run away from its input and animation thread.
 @Observable final class Stats {
@@ -205,17 +204,9 @@ private struct Gauges {
     }
 
     private mutating func readBattery() {
-        let power = IOPSCopyPowerSourcesInfo().takeRetainedValue()
-        for source in IOPSCopyPowerSourcesList(power).takeRetainedValue() as [CFTypeRef] {
-            guard let info = IOPSGetPowerSourceDescription(power, source)?.takeUnretainedValue() as? [String: Any],
-                  let now = info[kIOPSCurrentCapacityKey] as? Double,
-                  let full = info[kIOPSMaxCapacityKey] as? Double, full > 0 else { continue }
-            battery = now / full * 100
-            charging = info[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue
-            return
-        }
-        battery = nil
-        charging = false
+        let power = Hardware.battery()
+        battery = power?.level
+        charging = power?.charging ?? false
     }
 }
 

@@ -18,6 +18,18 @@ import Testing
         board.setString(text, forType: .string)
     }
 
+    @Test func aClipboardReceiptRequiresThePasteboardServiceToAcceptTheWrite() {
+        defer { board.releaseGlobally() }
+        let reference = NSPasteboardItem()
+        reference.setString("reference", forType: .string)
+        board.prepareForNewContents(with: .currentHostOnly)
+        let writable = board.writeObjects([reference])
+        let count = Clipboard.put("private", incognito: true, before: Clipboard.restorableItems([reference]), on: board)
+        #expect((count != nil) == writable)
+        if count == nil { #expect(Clipboard.save(board).isEmpty) }
+        Clipboard.relinquish(on: board)
+    }
+
     @Test func plainTextIsSimplyThere() {
         defer { board.releaseGlobally() }
         let count = Clipboard.put("hello", incognito: false, on: board)
@@ -58,6 +70,24 @@ import Testing
         #expect(saved.first?.string(forType: .html) == "<b>bold</b>")
     }
 
+    @Test func restoringAfterIncognitoLeavesAnotherAppsExpiringClipboardItemsExpired() {
+        defer { board.releaseGlobally() }
+        let expired = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType",
+                       "de.petermaurer.TransientPasteboardType"].map { marker in
+            let item = NSPasteboardItem()
+            item.setString("temporary secret", forType: .string)
+            item.setData(Data(), forType: NSPasteboard.PasteboardType(marker))
+            return item
+        }
+        let ordinary = NSPasteboardItem()
+        ordinary.setString("keep", forType: .string)
+        board.clearContents()
+        #expect(board.writeObjects(expired + [ordinary]))
+        Clipboard.put("dictation", incognito: true, before: Clipboard.save(board), on: board)
+        Clipboard.relinquish(on: board)
+        #expect(board.pasteboardItems?.compactMap { $0.string(forType: .string) } == ["keep"])
+    }
+
     @Test func restorePutsBackWhatWasThere() async throws {
         defer { board.releaseGlobally() }
         copy("before")
@@ -89,4 +119,34 @@ import Testing
         try await Task.sleep(for: .milliseconds(300))
         #expect(board.pasteboardItems?.isEmpty ?? true)
     }
+
+    @Test func quittingRestoresOwnedIncognitoTextAndPreservesLaterCopies() {
+        defer { board.releaseGlobally() }
+        copy("original")
+        Clipboard.put("private dictation", incognito: true, before: Clipboard.save(board), on: board)
+        Clipboard.relinquish(on: board)
+        #expect(board.string(forType: .string) == "original")
+
+        Clipboard.put("another private result", incognito: true, before: Clipboard.save(board), on: board)
+        copy("mine")
+        Clipboard.relinquish(on: board)
+        #expect(board.string(forType: .string) == "mine")
+    }
+}
+
+@Test func anIncognitoSnapshotCopiesOrdinaryFormatsAndLeavesExpiringDataWithItsOwner() {
+    let password = NSPasteboardItem()
+    password.setString("expires", forType: .string)
+    password.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
+    let temporary = NSPasteboardItem()
+    temporary.setString("expires too", forType: .string)
+    temporary.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+    let ordinary = NSPasteboardItem()
+    ordinary.setString("original", forType: .string)
+    ordinary.setString("<b>original</b>", forType: .html)
+    let snapshot = Clipboard.restorableItems([password, ordinary, temporary])
+    ordinary.setString("edited", forType: .string)
+    #expect(snapshot.count == 1)
+    #expect(snapshot.first?.string(forType: .string) == "original")
+    #expect(snapshot.first?.string(forType: .html) == "<b>original</b>")
 }

@@ -16,12 +16,23 @@ struct Region {
         let me = content.applications.filter { $0.processID == getpid() }
         let kept = content.windows.filter { keeping.contains(Int($0.windowID)) }
         let filter = SCContentFilter(display: display, excludingApplications: me, exceptingWindows: kept)
-        let scale = CGFloat(filter.pointPixelScale)   // 2 on the built-in display
         let config = SCStreamConfiguration()
         config.sourceRect = rect
-        config.width = max(2, Int(rect.width * scale))
-        config.height = max(2, Int(rect.height * scale))
+        try Self.setResolution(config, points: rect.size, filterScale: CGFloat(filter.pointPixelScale), backingScale: screen.backingScaleFactor)
         return (filter, config)
+    }
+
+    /// ScreenCaptureKit can return a filter before it knows the pixel scale. The window or display
+    /// already has a backing scale. A missing scale must never turn a whole region into a 2 × 2 movie.
+    static func setResolution(_ config: SCStreamConfiguration, points: CGSize, filterScale: CGFloat, backingScale: CGFloat) throws {
+        let scale = filterScale.isFinite && filterScale > 0 ? filterScale : backingScale
+        guard scale.isFinite, scale > 0,
+              let width = Int(exactly: (points.width * scale).rounded(.down)), width > 0,
+              let height = Int(exactly: (points.height * scale).rounded(.down)), height > 0 else {
+            throw CocoaError(.featureUnsupported)
+        }
+        config.width = max(2, width)
+        config.height = max(2, height)
     }
 
     /// A still picture of the rectangle, without the pointer.

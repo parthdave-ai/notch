@@ -1,4 +1,6 @@
 import Foundation
+import Darwin
+import AVFoundation
 
 /// Local models with whisper.cpp's text-file interface. Each job owns its PCM and output files.
 struct FileTranscriber: RecordingTranscriber {
@@ -33,13 +35,37 @@ struct FileTranscriber: RecordingTranscriber {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let wav = directory.appending(path: "audio.wav")
-        let title = URL(filePath: input).deletingPathExtension().lastPathComponent
+        let source = URL(filePath: input), title = source.deletingPathExtension().lastPathComponent
         await progress(.init(stage: 1, fraction: nil, title: title))
-        try await LocalSpeechProcess().run(decoder, ["-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-i", input,
-                                                   "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav.path],
+        let mapping = await Self.audioMapping(for: source)
+        try await LocalSpeechProcess().run(decoder, ["-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-i", input] + mapping +
+                                                   ["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav.path],
                                          failure: "Could not read audio from this file")
         await progress(.init(stage: 4, fraction: nil, title: title))
         return try await recognize(wav, in: directory, title: title)
+    }
+
+    /// Notch recordings can have two simultaneously enabled tracks: Mac audio and microphone.
+    /// Movies with selectable languages/commentary keep the usual single-track transcription.
+    static func audioMapping(for source: URL) async -> [String] {
+        let primary = ["-map", "0:a:0"]
+        guard ["mp4", "mov", "m4a", "m4v"].contains(source.pathExtension.lowercased()) else { return primary }
+        let asset = AVURLAsset(url: source)
+        guard let tracks = try? await asset.loadTracks(withMediaType: .audio), tracks.count > 1,
+              let options = try? await asset.load(.availableMediaCharacteristicsWithMediaSelectionOptions),
+              !options.contains(.audible) else { return primary }
+        var enabled: [Int] = []
+        for (index, track) in tracks.enumerated() {
+            guard let active = try? await track.load(.isEnabled) else { return primary }
+            if active { enabled.append(index) }
+        }
+        return audioMapping(forEnabledTracks: enabled)
+    }
+
+    static func audioMapping(forEnabledTracks enabled: [Int]) -> [String] {
+        guard enabled.count > 1 else { return ["-map", "0:a:\(enabled.first ?? 0)"] }
+        let inputs = enabled.map { "[0:a:\($0)]" }.joined()
+        return ["-filter_complex", inputs + "amix=inputs=\(enabled.count):duration=longest:dropout_transition=0[voice]", "-map", "[voice]"]
     }
 
     func transcribeMicrophonePCM(_ file: URL) async throws -> Transcript {
@@ -69,7 +95,7 @@ struct FileTranscriber: RecordingTranscriber {
             let end = try reader.seekToEnd()
             try reader.seek(toOffset: end > 16384 ? end - 16384 : 0)
             let tail = String(decoding: try reader.read(upToCount: 16384) ?? Data(), as: UTF8.self).lowercased()
-            guard tail.contains("failed to allocate metal buffer") || tail.contains("ggml_metal_buffer_init: error: failed to allocate") else { throw error }
+            guard model.engine == .whisper, tail.contains("failed to allocate metal buffer") || tail.contains("ggml_metal_buffer_init: error: failed to allocate") else { throw error }
             try Task.checkCancellation()
             try await LocalSpeechProcess().run(runner, arguments + ["-ng"], failure: "Could not transcribe with the selected model file")
         }
@@ -103,10 +129,20 @@ final class LocalSpeechProcess: @unchecked Sendable {
         } onCancel: {
             self.lock.withLock {
                 self.cancelled = true
-                if self.process.isRunning { self.process.terminate() }
+                Self.stop(self.process)
             }
         }
         try Task.checkCancellation()
         guard status == 0 else { throw Scribe.Failure.said(failure) }
+    }
+
+    /// Give the decoder time to remove its temporary files. A tool that ignores TERM must still
+    /// release its model and let the next recording start. Only signal the child we launched.
+    static func stop(_ process: Process) {
+        guard process.isRunning else { return }
+        process.terminate()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.5) {
+            if process.isRunning { _ = Darwin.kill(process.processIdentifier, SIGKILL) }
+        }
     }
 }

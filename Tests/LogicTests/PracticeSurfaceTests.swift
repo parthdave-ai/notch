@@ -27,6 +27,18 @@ import Testing
                                        context: nil, eventNumber: 0, clickCount: 1, pressure: 0)!
         return view.handle(event, as: type)
     }
+
+    func scroll(_ phase: CGScrollPhase? = nil, momentum: CGMomentumScrollPhase = .none) -> Bool {
+        let point = view.convert(CGPoint(x: 50, y: 19), to: nil)
+        let reference = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [], timestamp: 1,
+                                           windowNumber: 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!
+        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: 10, wheel2: 0, wheel3: 0)!
+        cg.location = reference.cgEvent!.location
+        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase?.rawValue ?? 0))
+        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum.rawValue))
+        return view.handle(NSEvent(cgEvent: cg)!, as: .scrollWheel)
+    }
 }
 
 @Test @MainActor func clickArmsPracticeAndASecondClickCommitsTheHover() {
@@ -86,4 +98,14 @@ import Testing
     #expect(session.send(.leftMouseUp, x: 210, y: 60))
     #expect(session.cancels == 1 && session.placements.isEmpty)
     #expect(!session.send(.mouseMoved, x: 105, y: 60))
+}
+
+@Test @MainActor func nativeWheelKeepsItsMomentumAfterAnInterruptedPracticeScroll() {
+    let session = PracticeSession()
+    #expect(session.scroll(.began))
+    #expect(session.scroll(.ended))
+    #expect(session.scroll(momentum: .begin))
+    // The practice gesture lost its final momentum event. A new physical wheel movement takes ownership.
+    #expect(!session.scroll())
+    #expect(!session.scroll(momentum: .begin))
 }

@@ -219,6 +219,7 @@ struct PracticeDesktop: View {
 
     static func windowRect(_ place: Place?, in size: CGSize) -> CGRect {
         let room = CGRect(origin: .zero, size: size).insetBy(dx: 4, dy: 4)
+        if place == .full { return CGRect(origin: .zero, size: size) }
         if let place { return place.frame(in: room) }
         let unit = CGRect(x: 0.23, y: 0.16, width: 0.54, height: 0.68)
         return CGRect(x: room.minX + unit.minX * room.width, y: room.minY + unit.minY * room.height,
@@ -229,6 +230,9 @@ struct PracticeDesktop: View {
         GeometryReader { proxy in
             let size = proxy.size
             let window = Self.windowRect(placed, in: size)
+            // The practice window's traffic lights are one third of their desktop diameter.
+            let desktopRadius = SnapAppearance.desktopRadius / 3
+            let windowShape = RoundedRectangle(cornerRadius: placed == .full ? 0 : desktopRadius, style: .continuous)
             ZStack(alignment: .topLeading) {
                 Color(white: 0.12)
                 if let wallpaper = Self.wallpaper {
@@ -256,14 +260,15 @@ struct PracticeDesktop: View {
                         .padding(8)
                     }
                     .frame(width: window.width, height: window.height, alignment: .topLeading)
-                    .background(Color(white: 0.105)).clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.white.opacity(practicing ? 0.8 : 0.35)) }
+                    .background(Color(white: 0.105)).clipShape(windowShape)
+                    .overlay { windowShape.strokeBorder(.white.opacity(practicing ? 0.8 : 0.35)) }
                     .shadow(color: .black.opacity(0.4), radius: 3, y: 2)
                     .offset(x: window.minX, y: window.minY)
                 }
                 if let candidate {
                     let frame = candidate == .close ? window : Self.windowRect(candidate, in: size)
-                    let shape = RoundedRectangle(cornerRadius: SnapAppearance.radius)
+                    let radius = SnapAppearance.radius(for: candidate, sourceIsFullScreen: placed == .full, desktopRadius: desktopRadius)
+                    let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
                     shape.strokeBorder(Color(nsColor: candidate.color),
                                        style: StrokeStyle(lineWidth: SnapAppearance.lineWidth, dash: SnapAppearance.dash))
                         .background(shape.fill(.white.opacity(SnapAppearance.fillOpacity))).frame(width: frame.width, height: frame.height)

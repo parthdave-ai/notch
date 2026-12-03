@@ -88,6 +88,14 @@ import Testing
     #expect(Transcript.place("/home/patricia/Desktop", home: "/home/pat") == "PATRICIA / DESKTOP")          // another home is elsewhere too
 }
 
+@Test func mixedPlaylistBatchUsesTheDesktopInsteadOfTheLastPlaylistsFolder() {
+    let desktop = URL(filePath: "/tmp/Desktop", directoryHint: .isDirectory)
+    let playlist = desktop.appending(path: "Series", directoryHint: .isDirectory)
+    let first = playlist.appending(path: "01 Talk.txt"), second = playlist.appending(path: "02 Talk.txt")
+    #expect(Transcript.batchFolder(for: [first, second]) == playlist)
+    #expect(Transcript.batchFolder(for: [first, desktop.appending(path: "Clip.txt")]) == nil)
+}
+
 @Test func simultaneousSavesPreserveEachTranscriptAndTheOriginal() async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: "notch-transcript-test-" + UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -131,4 +139,43 @@ import Testing
     #expect(Transcript.line(for: "That link could not be downloaded: ERROR: something long") == "THAT LINK COULD NOT BE DOWNLOADED")
     #expect(Transcript.line(for: "No audio could be read from that file.") == "NO AUDIO COULD BE READ FROM THAT FILE")
     #expect(Transcript.line(for: "  ") == "NOT TRANSCRIBED")
+}
+
+@Test func scribeSubprocessReportsErrorsAndReleasesTheDecoderOnStop() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let tool = folder.appending(path: "scribe")
+    let ready = folder.appending(path: "running")
+    let body = #"""
+    #!/bin/sh
+    case "$2" in
+        good) echo '{"transcript":{"title":"Clip","turns":[],"fullText":"test words"}}' ;;
+        old) exit 2 ;;
+        fail) echo '{"error":"File unreadable."}'; exit 1 ;;
+        *) trap '' TERM; echo "$$" > "$2"; exec /bin/sleep 7 ;;
+    esac
+    """#
+    try body.write(to: tool, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
+    await #expect(throws: Scribe.Failure.old) {
+        try await Scribe.transcribe("old", speakers: true, at: tool) { _ in }
+    }
+    await #expect(throws: Scribe.Failure.said("File unreadable.")) {
+        try await Scribe.transcribe("fail", speakers: false, at: tool) { _ in }
+    }
+    let decoding = Task { try await Scribe.transcribe(ready.path, speakers: false, at: tool) { _ in } }
+    defer { decoding.cancel() }
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !FileManager.default.fileExists(atPath: ready.path), ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let pid = try #require(Int32(try String(contentsOf: ready, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+    let stopped = ContinuousClock.now
+    decoding.cancel()
+    await #expect(throws: CancellationError.self) { try await decoding.value }
+    #expect(stopped.duration(to: .now) < .seconds(5))
+    #expect(kill(pid, 0) == -1 && errno == ESRCH)
+    let next = try await Scribe.transcribe("good", speakers: false, at: tool) { _ in }
+    #expect(next.fullText == "test words")
 }

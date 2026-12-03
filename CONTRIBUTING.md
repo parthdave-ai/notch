@@ -1,7 +1,7 @@
 # Contributing to Notch
 
 Notch is small on purpose: one native Mac app, plain Swift built by one script, no outside code and no
-network code. Nothing it does leaves the Mac. These rules keep it that way.
+network code in the main executable. Release traffic belongs to the updater. These rules keep it that way.
 
 - Security problems: do not open an issue. See [SECURITY.md](SECURITY.md).
 - Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md).
@@ -22,7 +22,7 @@ network code. Nothing it does leaves the Mac. These rules keep it that way.
 
 A change fits when:
 1. it belongs to a part that already exists: a gauge, a tool or a setting;
-2. it adds no library and no network code;
+2. it adds no library and keeps network access inside the release helper;
 3. it is off by default if it needs a permission or changes how the Mac behaves;
 4. the app stays small, and looks and sounds the same.
 
@@ -33,7 +33,7 @@ name, icon and bundle id.
 
 - **Dependencies.** No Swift packages, CocoaPods, Carthage, frameworks, binaries or copied-in libraries. Only what
   ships with macOS and Swift. (`Package.swift` exists only to run the tests, and names no packages.)
-- **Network code.** No URLSession, sockets, web views, update checks or downloads.
+- **Network code.** Only the separate GitHub release helper in `Updater/` may use the network. Capture and speech code stay offline.
 - **Telemetry.** No analytics, usage counts, crash services or "anonymous" statistics, not even opt-in.
 - **An Xcode project.** `build.sh` stays the only way to build the app.
 - **Private calls linked directly:** `@_silgen_name`, or linking a private framework. See the code rules.
@@ -102,7 +102,7 @@ CI runs these on every push and pull request: `WARNINGS_AS_ERRORS=1 ./build.sh`,
   same name.
 - **Comments a non-expert can follow.** Say what the code does, why, and in which units. A measured number gets the
   date, with the year, and the Mac it was measured on. No names of people: history belongs in commit messages.
-- **No outside libraries. No network code.**
+- **Use system libraries. Only the release helper connects to GitHub.**
 - **Private macOS calls only through `dlsym`, each with a fallback.** They all live in `PrivateCalls.swift`. Next to
   each, a comment says what it is for and what happens without it. If Apple removes a symbol, Notch must still
   start, and the part must still work in a plainer way, or hide.
@@ -168,3 +168,7 @@ A contribution is published under the project's license, [MIT](LICENSE). There i
 | HEAR | dictation also writes down what the Mac is playing |
 | COPY REPORT | the key in Settings that copies a plain description of the Mac and of how Notch is set up |
 | private call | a macOS function outside the public SDK, looked up by name |
+
+### Signing updates
+
+`release.sh` signs the versioned ZIP and includes its `.zip.sig` in the printed GitHub release command. Publish both versioned assets. The signing key is in the maintainer’s login Keychain under `local.notch.update-signing`. Keep a secure backup of that Keychain. A release machine with the same raw Ed25519 private key may use `NOTCH_UPDATE_SIGNING_KEY_FILE`. The signer checks it against `Resources/UpdatePublicKey.txt`.

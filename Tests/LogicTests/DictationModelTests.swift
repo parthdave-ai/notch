@@ -8,9 +8,10 @@ private actor PhraseProbe: RecordingTranscriber {
     nonisolated var setupIssue: String? { nil }
     private(set) var sizes: [Int64] = []
     private(set) var files: [URL] = []
-    let delay: Duration
+    nonisolated let started = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let waitForCancellation: Bool
 
-    init(delay: Duration = .zero) { self.delay = delay }
+    init(waitForCancellation: Bool = false) { self.waitForCancellation = waitForCancellation }
 
     func transcribe(_ input: String, speakers: Bool, progress: @escaping @MainActor (Scribe.Line.Progress) -> Void) async throws -> Transcript {
         let url = URL(filePath: input)
@@ -20,7 +21,13 @@ private actor PhraseProbe: RecordingTranscriber {
         #expect(!speakers)
         sizes.append(audio.length)
         files.append(url)
-        try await Task.sleep(for: delay)
+        started.continuation.yield(())
+        if waitForCancellation {
+            let gate = AsyncStream<Void>.makeStream()
+            defer { gate.continuation.finish() }
+            for await _ in gate.stream {}
+            try Task.checkCancellation()
+        }
         return Transcript(title: "fixture", fullText: "phrase \(sizes.count)", turns: [])
     }
 }
@@ -28,6 +35,17 @@ private actor PhraseProbe: RecordingTranscriber {
 @MainActor private final class HeardText {
     var words = ""
     var failure: Error?
+    let updates = AsyncStream<String>.makeStream(bufferingPolicy: .bufferingNewest(1))
+
+    func receive(_ text: String) {
+        words += text
+        updates.continuation.yield(words)
+    }
+
+    func failed(_ error: Error) {
+        failure = error
+        updates.continuation.finish()
+    }
 }
 
 private func audioPiece(rate: Double = 16000, level: Float) -> AVAudioPCMBuffer {
@@ -49,14 +67,49 @@ private func audioPiece(rate: Double = 16000, level: Float) -> AVAudioPCMBuffer 
     #expect(Prefs.dictationModel != Prefs.transcriptionModel)
 }
 
-@Test @MainActor func localDictationStreamsAfterAPauseAndFlushesAtStop() async throws {
+@Test func repeatedBrokenInputsStopWhileAStableMicrophoneResetsTheRetryBudget() {
+    var recovery = MicrophoneRecovery()
+    for opening in 0..<5 {
+        recovery.opened(at: Double(opening))
+        recovery.heard(at: Double(opening) + 1.5)
+        let retried = recovery.retry()
+        #expect(retried)
+    }
+    let exhausted = recovery.retry()
+    #expect(!exhausted)
+
+    var healthy = MicrophoneRecovery()
+    for start in stride(from: 0.0, to: 100, by: 12) {
+        let retried = healthy.retry()
+        #expect(retried)
+        healthy.opened(at: start)
+        healthy.heard(at: start + 10)
+    }
+}
+
+@Test func muteRecoveryRetainsDisconnectedOutputsUntilTheyCanBeRestored() {
+    withTwoSettings { settings, _ in
+        settings.set("Headset", forKey: Prefs.mutedOutput)
+        Quiet.recover(in: settings) { _ in false }
+        #expect(settings.string(forKey: Prefs.mutedOutput) == "Headset")
+        settings.set(["Headset", "Speakers"], forKey: Prefs.mutedOutput)
+        var tried: [String] = []
+        Quiet.recover(in: settings) { tried.append($0); return $0 == "Speakers" }
+        #expect(tried == ["Headset", "Speakers"])
+        #expect(settings.string(forKey: Prefs.mutedOutput) == "Headset")
+        Quiet.recover(in: settings) { $0 == "Headset" }
+        #expect(settings.object(forKey: Prefs.mutedOutput) == nil)
+    }
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func localDictationStreamsAfterAPauseAndFlushesAtStop() async throws {
     let backend = PhraseProbe(), result = HeardText()
-    let session = try LocalDictation(provider: backend, update: { text, _ in result.words += text }, failed: { result.failure = $0 })
+    let session = try LocalDictation(provider: backend, update: { text, _ in result.receive(text) }, failed: { result.failed($0) })
+    defer { session.cancel() }
     for _ in 0..<74 { session.hear(audioPiece(level: 0.1)) }
     for _ in 0..<7 { session.hear(audioPiece(level: 0)) }
-    let until = ContinuousClock.now + .seconds(20)
-    while result.words.isEmpty, ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(10)) }
-    #expect(result.words == "phrase 1")
+    var updates = result.updates.stream.makeAsyncIterator()
+    #expect(await updates.next() == "phrase 1")
     session.hear(audioPiece(rate: 48000, level: 0.2))
     try await session.finish()
     #expect(result.words == "phrase 1 phrase 2")
@@ -67,14 +120,17 @@ private func audioPiece(rate: Double = 16000, level: Float) -> AVAudioPCMBuffer 
     for file in await backend.files { #expect(!FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path)) }
 }
 
-@Test @MainActor func cancellingPendingDictationNeverDeliversText() async throws {
-    let backend = PhraseProbe(delay: .seconds(30)), result = HeardText()
-    let session = try LocalDictation(provider: backend, update: { text, _ in result.words += text }, failed: { result.failure = $0 })
+@Test(.timeLimit(.minutes(1))) @MainActor func cancellingPendingDictationNeverDeliversText() async throws {
+    let backend = PhraseProbe(waitForCancellation: true), result = HeardText()
+    let session = try LocalDictation(provider: backend, update: { text, _ in result.receive(text) }, failed: { result.failed($0) })
+    defer { session.cancel() }
     session.hear(audioPiece(level: 0.2))
-    let finishing = Task { try await session.finish() }
-    let until = ContinuousClock.now + .seconds(20)
-    while await backend.files.isEmpty, ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(10)) }
-    #expect(await backend.files.count == 1)
+    let finishing = Task {
+        defer { backend.started.continuation.finish() }
+        try await session.finish()
+    }
+    var started = backend.started.stream.makeAsyncIterator()
+    try #require(await started.next() != nil)
     session.cancel()
     await #expect(throws: CancellationError.self) { try await finishing.value }
     #expect(result.words.isEmpty && result.failure == nil)
@@ -87,6 +143,41 @@ private func audioPiece(rate: Double = 16000, level: Float) -> AVAudioPCMBuffer 
     session.hear(audioPiece(level: 0))
     try await session.finish()
     #expect(await backend.files.isEmpty)
+}
+
+@Test(.timeLimit(.minutes(1))) @MainActor func cancellingLiveDictationWaitsForItsDecoderAndPrivateAudio() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let weights = folder.appending(path: "weights.bin"), tool = folder.appending(path: "whisper-cli")
+    try Data().write(to: weights)
+    try #"""
+    #!/bin/sh
+    trap '' TERM
+    printf '%s\n' "$4" "$$" > "$2.tmp"
+    mv "$2.tmp" "$2.ready"
+    exec /bin/sleep 20
+    """#.write(to: tool, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
+    let provider = FileTranscriber(model: .init(engine: .whisper, file: weights), toolDirectories: [folder])
+    let session = MicrophoneSession(update: { _, _ in Issue.record("Cancelled speech was delivered") },
+                                    failed: { _ in Issue.record("User cancellation reported as a failure") }, retiredFailed: { _ in })
+    try session.use { update, failed in try LocalDictation(provider: provider, update: update, failed: failed) }
+    defer { session.cancel() }
+    session.hear(audioPiece(level: 0.2))
+    for _ in 0..<14 { session.hear(audioPiece(level: 0)) }
+    let ready = weights.appendingPathExtension("ready")
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !FileManager.default.fileExists(atPath: ready.path), ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    let lines = try String(contentsOf: ready, encoding: .utf8).split(whereSeparator: \.isNewline)
+    try #require(lines.count == 2)
+    let audio = URL(filePath: String(lines[0])), pid = try #require(Int32(lines[1]))
+    #expect(FileManager.default.fileExists(atPath: audio.path))
+    await session.cancel().value
+    #expect(kill(pid, 0) == -1 && errno == ESRCH)
+    #expect(!FileManager.default.fileExists(atPath: audio.deletingLastPathComponent().path))
 }
 
 @Test func microphoneReadsTheFirstChannelOfEveryFrame() {
@@ -107,14 +198,14 @@ private func audioPiece(rate: Double = 16000, level: Float) -> AVAudioPCMBuffer 
     }
 }
 
-@Test @MainActor func aShortLocalPhraseAppearsWhileTheMicrophoneStaysOpen() async throws {
+@Test(.timeLimit(.minutes(1))) @MainActor func aShortLocalPhraseAppearsWhileTheMicrophoneStaysOpen() async throws {
     let backend = PhraseProbe(), result = HeardText()
-    let session = try LocalDictation(provider: backend, update: { text, _ in result.words += text }, failed: { result.failure = $0 })
+    let session = try LocalDictation(provider: backend, update: { text, _ in result.receive(text) }, failed: { result.failed($0) })
+    defer { session.cancel() }
     for _ in 0..<4 { session.hear(audioPiece(level: 0.1)) }
     for _ in 0..<13 { session.hear(audioPiece(level: 0)) }
-    let until = ContinuousClock.now + .seconds(4)
-    while result.words.isEmpty, ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(10)) }
-    #expect(result.words == "phrase 1")
+    var updates = result.updates.stream.makeAsyncIterator()
+    #expect(await updates.next() == "phrase 1")
     try await session.finish()
     #expect(await backend.sizes.count == 1)
 }
@@ -148,17 +239,23 @@ private final class SwitchProbe: MicrophoneRecognizer, @unchecked Sendable {
     let update: MicrophoneSession.Update
     private let end: AsyncStream<Void>
     private let unlock: AsyncStream<Void>.Continuation
+    private let failure: Error?
 
-    init(_ update: @escaping MicrophoneSession.Update) {
+    init(_ update: @escaping MicrophoneSession.Update, failure: Error? = nil) {
         self.update = update
+        self.failure = failure
         (end, unlock) = AsyncStream<Void>.makeStream()
     }
 
     var frames: Int { lock.withLock { heard } }
     func hear(_ buffer: AVAudioPCMBuffer) { lock.withLock { heard += Int(buffer.frameLength) } }
-    func finish() async throws { for await _ in end {}; try Task.checkCancellation() }
+    func finish() async throws {
+        for await _ in end {}
+        try Task.checkCancellation()
+        if let failure { throw failure }
+    }
     func release() { unlock.finish() }
-    func cancel() { release() }
+    func cancel() -> Task<Void, Never> { release(); return Task {} }
 }
 
 @Test @MainActor func liveSwitchKeepsAudioAndTextInCaptureOrder() async throws {
@@ -219,4 +316,21 @@ private final class SwitchProbe: MicrophoneRecognizer, @unchecked Sendable {
     session.hear(audioPiece(level: 0.1))
     await #expect(throws: CancellationError.self) { try await session.finish() }
     #expect(received.isEmpty && second.frames == 0)
+}
+
+
+@Test @MainActor func retiredDecoderFailurePreservesLaterWordsAndMarksTranscriptIncomplete() async throws {
+    var text = "", retired = 0
+    let session = MicrophoneSession(update: { words, final in if final { text += words } },
+                                    failed: { _ in Issue.record("The active decoder was healthy") },
+                                    retiredFailed: { _ in retired += 1 })
+    var first: SwitchProbe!, second: SwitchProbe!
+    try session.use { update, _ in first = SwitchProbe(update, failure: CocoaError(.fileReadCorruptFile)); return first }
+    first.update("Already heard", true)
+    try session.use { update, _ in second = SwitchProbe(update); return second }
+    second.update("from the next model", true)
+    first.release()
+    second.release()
+    await #expect(throws: CocoaError.self) { try await session.finish() }
+    #expect(text == "Already heard from the next model" && retired == 1)
 }
