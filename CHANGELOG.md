@@ -3,6 +3,13 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.35 - 2026-12-03
+
+### Changed
+
+- Settings gives the native scrollbar its own gutter and uses matching bordered groups for gauges, tools, speech, recording and shortcuts. Recording quality and frame rate now use segmented controls.
+- The sidebar uses a text-only Quit Notch button with its keyboard shortcut. Start at Login uses a window symbol.
+
 ## 0.10.34 - 2026-12-03
 
 ### Changed

@@ -69,7 +69,7 @@ struct SettingsView: View {
         }
         .font(mono(12)).lineLimit(1).foregroundStyle(.white)
         .tint(gray)
-        .frame(width: 646, height: 548)
+        .frame(width: 646, height: 572)
         .background(.black)
         .task(id: looking ? page : nil) { if looking { await refresh(page) } }
         .onAppear { looking = true }
@@ -89,20 +89,23 @@ struct SettingsView: View {
     }
 
     private var pages: some View {
-        HStack(spacing: 0) {
+        // Keep one content width whether macOS shows an overlay scroller, a legacy scroller, or none.
+        let trailingGutter = NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) + 16
+        return HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(Page.allCases, id: \.self) { item in
                     Button {
                         if setting != nil { listen(for: nil) }
                         page = item
                     } label: {
-                        HStack(spacing: 7) {
+                        HStack(spacing: 9) {
                             Image(systemName: item.icon).frame(width: 17)
-                            Text(item.rawValue).font(.system(size: 13, weight: page == item ? .semibold : .medium))
-                                .fixedSize(horizontal: true, vertical: false)
-                            Spacer(minLength: 0)
+                                .foregroundStyle(.white.opacity(page == item ? 0.95 : 0.62))
+                            Text(item.rawValue).font(.system(size: 13, weight: page == item ? .semibold : .regular))
+                                .foregroundStyle(.white.opacity(page == item ? 1 : 0.84))
                         }
-                        .padding(.horizontal, 8).frame(height: 35)
+                        .padding(.horizontal, 8)
+                        .frame(maxWidth: .infinity, minHeight: 35, alignment: .leading)
                         .background(page == item ? unlit : .clear, in: RoundedRectangle(cornerRadius: 6))
                         .contentShape(Rectangle())
                     }
@@ -112,7 +115,7 @@ struct SettingsView: View {
                 Spacer(minLength: 12)
                 quitButton
             }
-            .padding(10).frame(width: 191)
+            .padding(10).frame(width: 178)
             Rectangle().fill(unlit).frame(width: 0.5)
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
@@ -124,43 +127,50 @@ struct SettingsView: View {
                             .labelsHidden().toggleStyle(.switch).controlSize(.small)
                     }
                 }
-                .padding(.horizontal, 8)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        switch page {
-                        case .notch:
-                            gaugesAndTools
-                        case .speech:
-                            Picker("Speech source", selection: $files) {
-                                Text("Dictation").tag(false)
-                                Text("Files & links").tag(true)
-                            }
-                            .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 8).padding(.bottom, 16)
-                            if files { FileSpeechSettings(transcribe: transcribe) } else { dictationSettings }
-                        case .recording:
-                            recording
-                            rule
-                            caption(Text("RECORDINGS SAVE TO DESKTOP")).padding(.leading, 8)
-                        case .snapping:
-                            if looking { SnapGuide(enabled: swipe, readiness: swipeReadiness, hasTrackpad: trackpad) }
-                        case .hyperKey:
-                            HyperKeyGuide(enabled: hyper, readiness: hyperReadiness)
-                        case .shortcuts:
-                            shortcuts
-                        case .system:
-                            VStack(alignment: .leading, spacing: 12) {
-                                settingsCard { updateSettings }
-                                settingsCard { system }
-                                permissions
-                                report
+                .padding(.trailing, trailingGutter)
+                GeometryReader { viewport in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            switch page {
+                            case .notch:
+                                gaugesAndTools
+                            case .speech:
+                                Picker("Speech source", selection: $files) {
+                                    Text("Dictation").tag(false)
+                                    Text("Files & links").tag(true)
+                                }
+                                .pickerStyle(.segmented).labelsHidden().padding(.bottom, 12)
+                                settingsCard {
+                                    if files { FileSpeechSettings(transcribe: transcribe).padding(.vertical, 7) }
+                                    else { dictationSettings }
+                                }
+                            case .recording:
+                                settingsCard { recording }
+                                Label("Recordings save to Desktop", systemImage: "folder")
+                                    .font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 12)
+                            case .snapping:
+                                if looking { SnapGuide(enabled: swipe, readiness: swipeReadiness, hasTrackpad: trackpad) }
+                            case .hyperKey:
+                                HyperKeyGuide(enabled: hyper, readiness: hyperReadiness)
+                            case .shortcuts:
+                                shortcuts
+                            case .system:
+                                VStack(alignment: .leading, spacing: 12) {
+                                    settingsCard { updateSettings }
+                                    settingsCard { system }
+                                    permissions
+                                    report
+                                }
                             }
                         }
+                        .frame(width: max(0, viewport.size.width - trailingGutter), alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentMargins(.bottom, 10, for: .scrollContent)
+                    .id(page)
                 }
-                .id(page)
             }
-            .padding(.horizontal, 15).padding(.vertical, 12)
+            .padding(.leading, 18).padding(.trailing, 10).padding(.vertical, 14)
         }
     }
 
@@ -168,13 +178,9 @@ struct SettingsView: View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         return Button { NSApp.terminate(nil) } label: {
             HStack(spacing: 8) {
-                Image(systemName: "power")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(red)
-                    .accessibilityHidden(true)
-                Text("Quit \(AppInfo.name)").font(mono(13).weight(.semibold))
+                Text("Quit \(AppInfo.name)").font(.system(size: 13, weight: .medium))
                 Spacer(minLength: 4)
-                Text("⌘Q").font(mono(11)).foregroundStyle(.white.opacity(0.78)).accessibilityHidden(true)
+                Text("⌘Q").font(.system(size: 11, weight: .regular)).foregroundStyle(.white.opacity(0.65)).accessibilityHidden(true)
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
@@ -195,10 +201,9 @@ struct SettingsView: View {
     /// The top of the left pane: a switch for each part of the panel.
     @ViewBuilder private var gaugesAndTools: some View {
         title("GAUGES")
-        pairs(Parts.gauges)
-        rule
-        title("TOOLS")
-        pairs(Parts.tools, glyph: true)
+        settingsCard { pairs(Parts.gauges) }
+        title("TOOLS").padding(.top, 14)
+        settingsCard { pairs(Parts.tools, glyph: true) }
         if !switchedOff.contains("SCRIBE"), let transcriptionIssue {
             note(Text(transcriptionIssue), lamp: false).padding(.bottom, 4)
         }
@@ -282,18 +287,28 @@ struct SettingsView: View {
 
     /// A shortcut for each tool.
     @ViewBuilder private var shortcuts: some View {
-        // Press a row, then the new keys. While a row waits, the caption says what counts as keys.
-        caption(Text(setting == nil ? "PRESS A ROW, THEN THE NEW KEYS" : "WITH ⌃⌥⇧⌘ · ESC KEEPS OLD")).padding(.leading, 8).padding(.bottom, 6)
-        ForEach(Hotkeys.tools, id: \.self) { name in
-            row { listen(for: name) } label: {
-                Text(shortcutLabels[name] ?? name)
-                Spacer()
-                Text(setting == name ? "PRESS KEYS" : Hotkeys.label(name))
-                    .padding(.horizontal, 7).padding(.vertical, 3)
-                    .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.secondary) }
+        Text(setting == nil ? "Select a shortcut, then press the new keys." : "Use a modifier key. Press Esc to keep the current shortcut.")
+            .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(nil).padding(.bottom, 10)
+        settingsCard {
+            ForEach(Hotkeys.tools, id: \.self) { name in
+                if name != Hotkeys.tools.first { Divider() }
+                let label = (shortcutLabels[name] ?? name).capitalized
+                Button { listen(for: name) } label: {
+                    HStack {
+                        Text(label).font(.system(size: 13, weight: .medium))
+                        Spacer()
+                        Text(setting == name ? "Press keys" : Hotkeys.label(name))
+                            .font(mono(12)).padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(.white.opacity(0.05), in: .rect(cornerRadius: 5))
+                            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.white.opacity(0.24)) }
+                    }
+                    .frame(minHeight: 34).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Change " + label + " shortcut")
+                .accessibilityValue(setting == name ? "Waiting for keys" : Hotkeys.label(name))
+                if Hotkeys.taken.contains(name) { note(Text("SHORTCUT TAKEN"), lamp: false) }
             }
-            // macOS refused these keys, so they do nothing; another row here may already have them.
-            if Hotkeys.taken.contains(name) { note(Text("SHORTCUT TAKEN"), lamp: false) }
         }
     }
 
@@ -315,7 +330,8 @@ struct SettingsView: View {
 
     /// Where a dictation goes, and what the Mac's sound does meanwhile.
     @ViewBuilder private var dictationSettings: some View {
-        DictationModelMenu(dictation: dictation)
+        DictationModelMenu(dictation: dictation).padding(.vertical, 5)
+        Divider()
         // Pasting is pressing Command-V for you. Switched off, the text still lands on the clipboard.
         switchRow("Paste into active field", on: paste) {
             paste.toggle()
@@ -339,17 +355,18 @@ struct SettingsView: View {
     /// How a recording is made: its quality and frames a second.
     @ViewBuilder private var recording: some View {
         let effective = RecordingQuality(saved: quality)
-        choice("QUALITY", RecordingQuality.allCases.map(\.rawValue), effective.rawValue) { quality = $0 }
-        note(Text(effective.resolutionLabel), lamp: false)
+        choice("Quality", RecordingQuality.allCases.map(\.rawValue), effective.rawValue) { quality = $0 }
+        Text(effective.resolutionLabel).font(mono(10)).foregroundStyle(.secondary).padding(.bottom, 7)
             .help("The size limits rotate for portrait selections. Smaller selections keep their native resolution.")
-        choice("FRAMES / SEC", ["30", "60"], fps == 30 ? "30" : "60") { fps = Int($0) ?? 60 }
+        Divider()
+        choice("Frames per second", ["30", "60"], fps == 30 ? "30" : "60") { fps = Int($0) ?? 60 }
     }
 
     /// Starting at login, the app's own sounds and INCOGNITO.
     @ViewBuilder private var system: some View {
         // Only a copy in an Applications folder is opened at login (`LoginItem`).
         let registered = LoginItem.requested(loginStatus)
-        switchRow("Start at Login", icon: "power", on: registered) {
+        switchRow("Start at Login", icon: "macwindow", on: registered) {
             loginStatus = LoginItem.set(!registered)
             loginChangeFailed = LoginItem.requested(loginStatus) == registered
         }
@@ -387,25 +404,13 @@ struct SettingsView: View {
         .padding(.vertical, 7)
     }
 
-    private func title(_ text: String) -> some View { heading(text).padding(.leading, 8).padding(.bottom, 6) }
+    private func title(_ text: String) -> some View { heading(text).padding(.leading, 2).padding(.bottom, 7) }
 
     /// Small print under a row, in line with its words: past the lamp of a switch, or at the start of a row without one.
     private func note(_ text: Text, lamp: Bool = true) -> some View { caption(text).padding(.leading, lamp ? 25 : 8).padding(.top, 1) }
 
-    /// The line between sections.
-    private var rule: some View { hairline.padding(.horizontal, 8).padding(.vertical, 10) }
-
-    /// A key-binding row keeps the entire displayed shortcut clickable.
-    private func row(action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
-        Key(action: action) {
-            HStack(spacing: 9, content: label)
-                .padding(.horizontal, 8).padding(.vertical, 5)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
     private func part(_ name: String, glyph: Bool = false) -> some View {
-        let label = labels[name] ?? name
+        let label = name == "CPU" ? "CPU" : (labels[name] ?? name).capitalized
         let enabled = Binding(get: { !switchedOff.contains(name) }, set: { next in
             var off = switchedOff
             if next { off.remove(name) } else { off.insert(name) }
@@ -416,20 +421,21 @@ struct SettingsView: View {
         return Toggle(isOn: enabled) {
             HStack(spacing: 6) {
                 if glyph { Glyph(name: name).accessibilityHidden(true) }
-                Text(label).font(mono(11))
+                Text(label).font(.system(size: 12, weight: .medium))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityLabel(label)
         .toggleStyle(.switch).controlSize(.mini)
-        .padding(.horizontal, 8).padding(.vertical, 5)
+        .padding(.vertical, 5)
     }
 
     /// The switches for a group of parts, two to a row.
     private func pairs(_ names: [String], glyph: Bool = false) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(stride(from: 0, to: names.count, by: 2)), id: \.self) { i in
-                HStack(spacing: 0) {
+                if i > 0 { Divider() }
+                HStack(spacing: 20) {
                     part(names[i], glyph: glyph)
                     if i + 1 < names.count {
                         part(names[i + 1], glyph: glyph)
@@ -443,25 +449,18 @@ struct SettingsView: View {
 
     /// A setting with a few fixed values, all visible side by side; the current one is lit.
     private func choice(_ title: String, _ options: [String], _ current: String, pick: @escaping (String) -> Void) -> some View {
-        HStack(spacing: 0) {
-            Text(title)
-            Spacer()
-            HStack(spacing: 0) {
+        HStack(spacing: 10) {
+            Text(title).font(.system(size: 13, weight: .medium))
+            Spacer(minLength: 4)
+            Picker(title, selection: Binding(get: { current }, set: pick)) {
                 ForEach(options, id: \.self) { option in
-                    Key(on: option == current, lit: true) { pick(option) } label: {
-                        Text(option).font(mono(11)).tracking(1)
-                            .padding(.leading, 8).padding(.trailing, 7).padding(.vertical, 3)   // tracking adds a point after the last letter
-                    }
-                    .overlay(alignment: .leading) {
-                        if option != options[0] { Rectangle().fill(.white).frame(width: 0.5).allowsHitTesting(false) }
-                    }
+                    Text(option.capitalized).tag(option)
                 }
             }
-            .overlay { Outline().allowsHitTesting(false) }
-            .accessibilityElement(children: .contain)
+            .labelsHidden().pickerStyle(.segmented).controlSize(.small).fixedSize()
             .accessibilityLabel(title)
         }
-        .padding(.horizontal, 8).padding(.vertical, 3)
+        .padding(.vertical, 7)
     }
 
     /// Waits for the next key press and makes it `tool`'s shortcut. A shortcut needs at least one of

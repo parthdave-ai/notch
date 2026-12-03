@@ -271,9 +271,9 @@ struct CheckFailure: Error, CustomStringConvertible {
         guard let initialWindow = window.frame else { throw CheckFailure("Cannot measure Settings") }
         let navigation = try frame("Notch", role: kAXButtonRole)
         let (_, initialQuit) = try visibleQuit()
-        let pages = [("Speech", "Paste into active field"), ("Recording", "FRAMES / SEC"),
+        let pages = [("Speech", "Paste into active field"), ("Recording", "Frames per second"),
                      ("Window Snapping", "Practice desktop"), ("Hyper Key", "HOLD CAPS LOCK"),
-                     ("Shortcuts", "PRESS A ROW, THEN THE NEW KEYS"), ("System", "PERMISSIONS"), ("Notch", "GAUGES")]
+                     ("Shortcuts", "Select a shortcut, then press the new keys."), ("System", "PERMISSIONS"), ("Notch", "GAUGES")]
         for (page, control) in pages {
             guard let button = elements(in: window).first(where: {
                 $0.string(kAXRoleAttribute) == kAXButtonRole && labels($0).contains(page)
@@ -299,6 +299,29 @@ struct CheckFailure: Error, CustomStringConvertible {
             let (_, currentQuit) = try visibleQuit()
             try check(initialQuit == currentQuit, "Quit stays visible in the same place on " + page)
             passed.append("Settings opens " + page + " and exposes " + control)
+            if page == "Recording" {
+                let prefs = UserDefaults.standard
+                let domain = prefs.persistentDomain(forName: Bundle.main.bundleIdentifier!) ?? [:]
+                defer {
+                    for key in [Prefs.quality, Prefs.fps] {
+                        if let saved = domain[key] { prefs.set(saved, forKey: key) } else { prefs.removeObject(forKey: key) }
+                    }
+                }
+                for (label, key, expected) in [("Balanced", Prefs.quality, "BALANCED"), ("Sharp", Prefs.quality, "SHARP"),
+                                                ("30", Prefs.fps, "30"), ("60", Prefs.fps, "60")] {
+                    guard let option = elements(in: window).first(where: { labels($0).contains(label) && $0.string(kAXRoleAttribute) == kAXRadioButtonRole }),
+                          AXUIElementPerformAction(option, kAXPressAction as CFString) == .success else {
+                        throw CheckFailure("Cannot select recording option " + label)
+                    }
+                    try await waitFor("Recording preference did not change to " + label) { prefs.string(forKey: key) == expected }
+                }
+                passed.append("The recording segments save quality and frame rate")
+            }
+            if page == "Shortcuts" {
+                try check(elements(in: window).filter { item in
+                    item.string(kAXRoleAttribute) == kAXButtonRole && labels(item).contains { $0.hasPrefix("Change ") && $0.hasSuffix(" shortcut") }
+                }.count == Hotkeys.tools.count, "Every shortcut has an editable button")
+            }
             if page == "System" {
                 guard let update = elements(in: window).first(where: { labels($0).contains("Check for updates") }),
                       AXUIElementPerformAction(update, kAXPressAction as CFString) == .success else {

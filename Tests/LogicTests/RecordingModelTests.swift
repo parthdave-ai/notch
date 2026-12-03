@@ -53,9 +53,22 @@ import Testing
     }
 }
 
-@Test func cancellingLocalSpeechStopsTheChild() async {
-    let task = Task { try await LocalSpeechProcess().run(URL(filePath: "/bin/sleep"), ["10"], failure: "sleep") }
-    try? await Task.sleep(for: .milliseconds(80))
+@Test func cancellingLocalSpeechStopsTheChild() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    // An unread FIFO keeps the child alive until cancellation, even on a busy CI runner.
+    let pipe = folder.appending(path: "wait")
+    let task = Task {
+        try await LocalSpeechProcess().run(URL(filePath: "/bin/sh"),
+            ["-c", #"mkfifo "$1" && exec /bin/cat "$1""#, "fixture", pipe.path], failure: "fixture")
+    }
+    defer { task.cancel() }
+    let deadline = ContinuousClock.now + .seconds(15)
+    while !FileManager.default.fileExists(atPath: pipe.path), ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(FileManager.default.fileExists(atPath: pipe.path))
     task.cancel()
     await #expect(throws: CancellationError.self) { try await task.value }
 }
