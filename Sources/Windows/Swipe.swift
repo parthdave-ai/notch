@@ -3,7 +3,7 @@ import AppKit
 /// Moves windows with the trackpad. Put the pointer on a window's title bar and swipe with two fingers:
 /// left or right for that half of the screen, up to fill it, down to minimise, diagonally for a quarter.
 /// While the fingers are down a dashed outline follows the chosen destination. Lifting commits the placement.
-/// Resting on "fill" and then going further up asks for the Mac's own full screen, and pinching the fingers
+/// Continuing upward past "fill" asks for the Mac's own full screen, and pinching the fingers
 /// together on a title bar closes the window.
 enum Swipe {
     static var say: (String) -> Void = { _ in }
@@ -161,7 +161,7 @@ enum Swipe {
             guard !pinching, holding == nil else { return event }
             return begin(.scroll, event)
         }
-        if active, phase == EventCodes.scrollChanged {
+        if active, glide == EventCodes.glideNone, phase == EventCodes.scrollChanged {
             last = CACurrentMediaTime()
             move(event)
             return nil

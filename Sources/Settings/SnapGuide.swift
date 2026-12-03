@@ -194,7 +194,7 @@ extension Place {
         case .lowLeft: "Swipe down and left, then lift."
         case .lowRight: "Swipe down and right, then lift."
         case .fill: "Swipe up, then lift."
-        case .full: "Swipe up, pause, continue up, then lift."
+        case .full: "Swipe up to Fill, keep pushing up until the outline turns green, then lift."
         case .minimize: "Swipe down, then lift."
         case .close: "Pinch two fingers inward, then lift."
         }

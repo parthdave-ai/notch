@@ -344,6 +344,7 @@ struct SettingsView: View {
         }
         if hear { note(Text("NOT WHILE HEARING THE MAC")) }
         switchRow("Remove background noise", on: clean) { clean.toggle() }
+            .help("Apple’s voice processing reduces noise and echo. Turn it off for faster microphone startup.")
         switchRow("Include the Mac’s audio", on: hear) {
             hear.toggle()
             dictation.setHearing(hear)
@@ -415,7 +416,9 @@ struct SettingsView: View {
             var off = switchedOff
             if next { off.remove(name) } else { off.insert(name) }
             withAnimation(spring) { offNames = off.sorted().joined(separator: ",") }
-            if name == "DICT", !next { dictation.switchedOff() }
+            if name == "DICT" {
+                if next { dictation.prepareNextAppleSession() } else { dictation.switchedOff() }
+            }
             if Hotkeys.tools.contains(name) { Hotkeys.apply() }
         })
         return Toggle(isOn: enabled) {

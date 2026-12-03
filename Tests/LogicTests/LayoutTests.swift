@@ -327,23 +327,32 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
     #expect(SwipeMath.pinchPlace(squeeze: -0.38, current: nil) == .close)
     #expect(SwipeMath.pinchPlace(squeeze: -0.20, current: .close) == .close)
 }
-@Test func ordinaryUpwardSnapCannotEnterANativeSpaceWithoutPausingAndContinuing() {
+@Test func continuedUpwardTravelSelectsNativeFullScreenWithoutLiftingOrPausing() {
     var gesture = FullScreenSwipe()
-    var destination = gesture.destination(.fill, current: nil, dx: 0, dy: -36, time: 2)
-    #expect(destination == .fill)
-    for step in 1...10 {
-        destination = gesture.destination(.fill, current: destination, dx: 0, dy: -8, time: 2 + Double(step) * 0.02)
-        #expect(destination == .fill)
+    var place = gesture.destination(.fill, current: nil, dx: 0, dy: -36, time: 2)
+    #expect(place == .fill)
+    for step in 1...8 {
+        place = gesture.destination(.fill, current: place, dx: 0, dy: -8, time: 2 + Double(step) * 0.02)
+        #expect(place == (step < 8 ? .fill : .full))
     }
-    destination = gesture.destination(.fill, current: destination, dx: 0, dy: 0, time: 2.4)
-    #expect(destination == .fill)
-    destination = gesture.destination(.fill, current: destination, dx: 0, dy: -12, time: 2.42)
-    #expect(destination == .fill)
-    destination = gesture.destination(.fill, current: destination, dx: 0, dy: -7, time: 2.44)
-    #expect(destination == .full)
-    destination = gesture.destination(.left, current: destination, dx: -30, dy: 3, time: 2.46)
-    #expect(destination == .left)
-    #expect(gesture.destination(.fill, current: destination, dx: 0, dy: -30, time: 2.7) == .fill)
+    #expect(gesture.destination(.fill, current: place, dx: 0, dy: 1, time: 2.17) == .full)
+    #expect(gesture.destination(.left, current: .full, dx: -30, dy: 3, time: 2.18) == .left)
+    #expect(gesture.destination(.fill, current: .left, dx: 0, dy: -30, time: 2.19) == .fill)
+}
+
+@Test func shortFlickAndStationaryHoldStayOnFillUntilASecondPush() {
+    var gesture = FullScreenSwipe()
+    var place = gesture.destination(.fill, current: nil, dx: 0, dy: -90, time: 1)
+    #expect(place == .fill)
+    place = gesture.destination(.fill, current: place, dx: 0, dy: -65, time: 1.025)
+    #expect(place == .fill)
+    place = gesture.destination(.fill, current: place, dx: 0, dy: 0, time: 1.4)
+    #expect(place == .fill)
+    var second = FullScreenSwipe()
+    place = second.destination(.fill, current: nil, dx: 0, dy: -30, time: 2)
+    place = second.destination(.fill, current: place, dx: 0, dy: -8, time: 2.2)
+    #expect(place == .fill)
+    #expect(second.destination(.fill, current: place, dx: 0, dy: -11, time: 2.22) == .full)
 }
 
 @Test func slowUninterruptedMotionStaysOnTheDesktopUntilAnActualPause() {

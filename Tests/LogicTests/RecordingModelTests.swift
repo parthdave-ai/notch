@@ -86,10 +86,10 @@ import Testing
     defer { try? FileManager.default.removeItem(at: ready) }
     let decoder = Task {
         try await LocalSpeechProcess().run(URL(filePath: "/bin/sh"),
-            ["-c", #"trap '' TERM; echo ready > "$1"; exec /bin/sleep 7"#, "decoder", ready.path], failure: "fixture")
+            ["-c", #"trap '' TERM; mkfifo "$1" && exec /bin/cat "$1""#, "decoder", ready.path], failure: "fixture")
     }
     defer { decoder.cancel() }
-    let deadline = ContinuousClock.now + .seconds(5)
+    let deadline = ContinuousClock.now + .seconds(15)
     while !FileManager.default.fileExists(atPath: ready.path), ContinuousClock.now < deadline {
         try await Task.sleep(for: .milliseconds(10))
     }

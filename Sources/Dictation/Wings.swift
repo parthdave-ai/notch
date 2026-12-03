@@ -13,7 +13,7 @@ struct Wings: View {
     private static let advance = ("0" as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)]).width
 
     var body: some View {
-        // Thirty times a second while dictating, and only then: the level, the type-on and the clock all move.
+        // Thirty times a second while dictating, and only then: the level and clock update while the microphone is running.
         VStack(spacing: 0) {
             meterAndTranscript
             DictationModelMenu(dictation: dictation)
@@ -24,11 +24,10 @@ struct Wings: View {
     }
 
     private var meterAndTranscript: some View {
-        // Capture one layout per transcript/width change. Meter frames only reveal words in that layout.
+        // Capture one layout per transcript/width change. Each recognizer result is visible in full.
         let words = dictation.words
         let starts = lineStarts(for: words)
-        return TimelineView(.animation(minimumInterval: 1 / 30)) { frame in
-            let shown = min(words.count, dictation.shown(at: frame.date))
+        return TimelineView(.animation(minimumInterval: 1 / 30)) { _ in
             let lit = Int((dictation.loudness.now() * 12).rounded())
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
@@ -38,12 +37,12 @@ struct Wings: View {
                 }
                 .frame(height: notch.height)
                 HStack(spacing: 0) {
-                    readout(shown)
+                    readout(words.count)
                     Rectangle().fill(unlit).frame(width: 0.5)
                     if dictation.usesLocalModel, words.isEmpty, dictation.receivingAudio {
                         Text("Listening · text after pauses").foregroundStyle(gray)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Wings.margin)
-                    } else { transcript(words, starts: starts, shown: shown).padding(.horizontal, Wings.margin) }
+                    } else { transcript(words, starts: starts).padding(.horizontal, Wings.margin) }
                 }
                 .frame(height: 48)   // three lines
                 .padding(.bottom, 3)
@@ -100,13 +99,13 @@ struct Wings: View {
         return starts
     }
 
-    /// The last three lines of the transcript up to its `shown`th word, the older lines fainter.
-    private func transcript(_ words: [Word], starts: [Int], shown: Int) -> some View {
-        let current = starts.lastIndex { $0 < shown } ?? 0   // the line the newest shown word is on
+    /// The last three lines of the current transcript, the older lines fainter.
+    private func transcript(_ words: [Word], starts: [Int]) -> some View {
+        let current = starts.count - 1
         return VStack(spacing: 0) {
             ForEach(max(0, current - 2)...current, id: \.self) { line in
                 let end = line + 1 < starts.count ? starts[line + 1] : words.count
-                row(words[starts[line]..<end], showing: shown - starts[line], full: line + 1 < starts.count, newest: line == current)
+                row(words[starts[line]..<end], full: line + 1 < starts.count, newest: line == current)
                     .opacity(line == current ? 1 : line == current - 1 ? 0.75 : 0.4)
             }
         }
@@ -114,17 +113,16 @@ struct Wings: View {
     }
 
     /// One line. A full line is stretched from edge to edge; the one still being written is not.
-    /// Words not shown yet are in place but invisible, so nothing moves when they appear.
-    private func row(_ words: ArraySlice<Word>, showing: Int, full: Bool, newest: Bool) -> some View {
+    private func row(_ words: ArraySlice<Word>, full: Bool, newest: Bool) -> some View {
         HStack(spacing: 0) {
             ForEach(Array(words.enumerated()), id: \.offset) { i, word in
                 if i > 0 { Spacer(minLength: Wings.advance).frame(maxWidth: full ? .infinity : Wings.advance) }
-                Text(word.text).fixedSize().opacity(i < showing ? 1 : 0)
-                    .overlay(alignment: .trailing) { if newest, i == showing - 1 { cursor.offset(x: 8) } }
+                Text(word.text).fixedSize()
+                    .overlay(alignment: .trailing) { if newest, i == words.count - 1 { cursor.offset(x: 8) } }
             }
             if !full { Spacer(minLength: 0) }
         }
-        .overlay(alignment: .leading) { if newest, showing <= 0 { cursor } }
+        .overlay(alignment: .leading) { if newest, words.isEmpty { cursor } }
         .frame(height: 16)
     }
 

@@ -68,6 +68,9 @@ struct DictationModelMenu: View {
         if case .local(let recording) = model, let problem = recording.provider.dictationSetupIssue { issue = problem; return }
         issue = nil
         if let listening { listening.switchModel(to: model) }
-        else { saved = model.saved }
+        else {
+            saved = model.saved
+            dictation?.prepareNextAppleSession()
+        }
     }
 }

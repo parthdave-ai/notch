@@ -32,7 +32,7 @@ struct CheckFailure: Error, CustomStringConvertible {
             var failures: [String] = []
             let cases: [(String, () async throws -> Void)] = [
                 ("Controllers", runHeadless), ("Settings and selection", checkFocus),
-                ("Dictation startup", checkDictationStartup), ("Snap corners", checkSnapCorners),
+                ("Dictation startup", checkDictationStartup), ("Snap corners", checkSnapCorners), ("Continuous full-screen swipe", checkFullScreenSwipe),
                 ("Clipboard", checkClipboard), ("Speech recognition", checkSpeech), ("Recording and compression", checkRecording),
                 ("Text recognition", checkOCR)
             ]
@@ -71,9 +71,8 @@ struct CheckFailure: Error, CustomStringConvertible {
         try check(dictation.words.map(\.text) == ["December", "3rd"], "A shorter provisional result removes stale words from the dictation strip")
         dictation.take(" 3rd.", final: true)
         dictation.take(" 1st draft", final: true)
-        try check(dictation.words.map(\.text) == ["December", "3rd.", "First", "draft"] &&
-                  dictation.shown(at: Date().addingTimeInterval(10)) == 4,
-                  "Final dictation preserves dates and finishes revealing the corrected transcript")
+        try check(dictation.words.map(\.text) == ["December", "3rd.", "First", "draft"],
+                  "Final dictation preserves dates and immediately shows every corrected word")
 
         if Hardware.canDictate {
             var replies: [CheckedContinuation<Bool, Never>] = [], notices: [String] = []
@@ -148,12 +147,14 @@ struct CheckFailure: Error, CustomStringConvertible {
             passed.append("SKIP English dictation fixture — requires an installed English speech model")
             return
         }
+        let prepared = Recognizer.Prepared(locale: locale, format: format)
+        await prepared.loading.value
         let audio = try AVAudioFile(forReading: workspace.appending(path: "speech.aiff"))
         let dictation = Dictation()
         let session = MicrophoneSession(update: { dictation.take($0, final: $1) },
                                         failed: { _ in }, retiredFailed: { _ in })
         try session.use { update, failed in
-            Recognizer(locale: locale, format: format, update: update, failed: failed)
+            Recognizer(prepared: prepared, update: update, failed: failed)
         }
         do {
             while audio.framePosition < audio.length {
@@ -387,6 +388,37 @@ struct CheckFailure: Error, CustomStringConvertible {
         return win
     }
 
+    private func checkFullScreenSwipe() async throws {
+        let win = fixtureWindow()
+        win.collectionBehavior.insert(.fullScreenPrimary)
+        win.makeKeyAndOrderFront(nil)
+        defer { Windows.cancelPending(); win.close() }
+        guard let screen = NSScreen.screens.first else { throw CheckFailure("Missing test display") }
+        let frame = CGRect(x: win.frame.minX, y: screen.frame.height - win.frame.maxY, width: win.frame.width, height: win.frame.height)
+        let target = Target(app: getpid(), number: CGWindowID(win.windowNumber), frame: frame, fullScreen: false)
+        let pointer = CGPoint(x: frame.midX, y: frame.minY + 10)
+        let room = Windows.room(at: pointer)
+        var tracker = FullScreenSwipe(), travel = CGPoint.zero, pick: Place?
+        for step in 0...8 {
+            let dy = CGFloat(step == 0 ? -36 : -8)
+            travel = SwipeMath.advance(travel, dx: 0, dy: dy)
+            pick = tracker.destination(SwipeMath.place(for: travel, current: pick), current: pick,
+                                       dx: 0, dy: dy, time: Double(step) * 0.02)
+            if step == 0 { try check(pick == .fill, "The first upward push selects desktop fill") }
+        }
+        guard let pick, pick == .full else { throw CheckFailure("Continuing the same swipe did not select full screen") }
+        let center = NotificationCenter.default
+        let entered = OSAllocatedUnfairLock(initialState: false), exited = OSAllocatedUnfairLock(initialState: false)
+        let entry = center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: win, queue: .main) { _ in entered.withLock { $0 = true } }
+        let exit = center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: win, queue: .main) { _ in exited.withLock { $0 = true } }
+        defer { center.removeObserver(entry); center.removeObserver(exit) }
+        Windows.send(target, to: pick, pointer: pointer, room: room, lifted: CACurrentMediaTime())
+        try await waitFor("macOS did not take the test window into full screen") { entered.withLock { $0 } }
+        try check(win.styleMask.contains(.fullScreen), "Continuing one upward swipe enters a native macOS full-screen Space")
+        win.toggleFullScreen(nil)
+        try await waitFor("macOS did not restore the test window") { exited.withLock { $0 } }
+    }
+
     private func checkSnapCorners() async throws {
         let win = fixtureWindow()
         let square = NSWindow(contentRect: CGRect(x: 100, y: 100, width: 160, height: 120),
@@ -510,6 +542,12 @@ struct CheckFailure: Error, CustomStringConvertible {
         successful.toggle()
         try await waitFor("Successful microphone cleanup timed out") { !successful.needsShutdownWait }
         try check(events.withLock { $0 } == ["mute", "open", "mute", "close", "audible"], "Stopping a successful dictation closes the input once and restores playback")
+        successful.toggle()
+        try await waitFor("Second dictation did not open") { events.withLock { $0.filter { $0 == "open" }.count } == 2 }
+        successful.toggle()
+        successful.toggle()  // previous session is still closing on the serial audio queue
+        try await waitFor("A press during finalization did not restart dictation") { events.withLock { $0.filter { $0 == "open" }.count } == 3 }
+        try check(successful.started != nil, "Pressing Dictate while the previous session finishes starts the next session")
         await successful.shutdownAndWait()
     }
 

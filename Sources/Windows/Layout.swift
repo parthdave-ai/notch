@@ -156,23 +156,33 @@ enum SwipeMath {
     }
 }
 
-/// Enter a native Space only after a pause on Fill followed by additional upward travel.
-/// Use the event's timestamp so a slow title-bar lookup cannot create or erase a pause.
+/// Select Fill first. A sustained upward push can then select the native full-screen Space.
+/// A pause makes a shorter second push sufficient. Event timestamps survive buffered title-bar lookups.
 struct FullScreenSwipe {
+    private var enteredFill = 0.0
     private var lastMotion = 0.0
-    private var continuation: CGFloat?
+    private var continued: CGFloat = 0
+    private var afterPause: CGFloat?
 
     mutating func destination(_ candidate: Place?, current: Place?, dx: CGFloat, dy: CGFloat, time: Double) -> Place? {
         guard candidate == .fill, current == .fill || current == .full else {
+            enteredFill = time
             lastMotion = time
-            continuation = nil
+            continued = 0
+            afterPause = nil
             return candidate
         }
-        if continuation == nil, time - lastMotion >= 0.1 { continuation = 0 }
+        let reach = SwipeMath.reach
+        if afterPause == nil, time - lastMotion >= 0.1 { afterPause = 0 }
         if dx != 0 || dy != 0 { lastMotion = time }
-        guard let distance = continuation else { return .fill }
-        let next = min(max(distance - dy, 0), SwipeMath.reach * 2)
-        continuation = next
-        return next >= SwipeMath.reach * (current == .full ? 0.5 : 0.9) ? .full : .fill
+        continued = min(max(continued - dy, 0), 4 * reach)
+        if let distance = afterPause { afterPause = min(max(distance - dy, 0), 2 * reach) }
+
+        // Ignore the overshoot of a single fast flick. A stationary or momentum event cannot promote Fill.
+        let keeping = current == .full
+        guard keeping || dy < 0 else { return .fill }
+        let sustained = time - enteredFill >= 0.12 && continued >= (keeping ? 2.4 : 3) * reach
+        let resumed = (afterPause ?? 0) >= (keeping ? 0.5 : 0.9) * reach
+        return sustained || resumed ? .full : .fill
     }
 }

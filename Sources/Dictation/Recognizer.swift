@@ -35,14 +35,33 @@ final class Recognizer: MicrophoneRecognizer, @unchecked Sendable {
         return (locale, format)
     }
 
-    /// Prepare the decoder while the microphone opens. Start its tasks when the first PCM is queued.
-    init(locale: Locale, format: AVAudioFormat, update: @escaping MicrophoneSession.Update, failed: @escaping MicrophoneSession.Failure) {
-        // "Fast results" makes the engine report about every second instead of every four,
-        // at no measured cost in accuracy. "Volatile" adds its guesses before it has settled.
-        transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
-        // "Lingering" keeps the model loaded for a while after use, so the next dictation is ready in a few milliseconds.
-        analyzer = SpeechAnalyzer(modules: [transcriber], options: .init(priority: .userInitiated, modelRetention: .lingering))
-        converter = SpeechBuffers(format: format)
+    /// Load the speech assets ahead of the first buffer. Preparation never opens an audio device.
+    final class Prepared {
+        let transcriber: SpeechTranscriber
+        let analyzer: SpeechAnalyzer
+        let format: AVAudioFormat
+        let loading: Task<Void, Never>
+
+        init(locale: Locale, format: AVAudioFormat) {
+            self.format = format
+            transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
+            analyzer = SpeechAnalyzer(modules: [transcriber], options: .init(priority: .userInitiated, modelRetention: .lingering))
+            loading = Task(priority: .userInitiated) { [analyzer] in
+                // If preloading fails, ordinary startup can still configure the model from the first input.
+                try? await analyzer.prepareToAnalyze(in: format)
+            }
+        }
+
+        deinit { loading.cancel() }
+    }
+
+    private let prepared: Prepared
+
+    init(prepared: Prepared, update: @escaping MicrophoneSession.Update, failed: @escaping MicrophoneSession.Failure) {
+        self.prepared = prepared
+        transcriber = prepared.transcriber
+        analyzer = prepared.analyzer
+        converter = SpeechBuffers(format: prepared.format)
         self.failed = failed
         self.update = update
         let (sound, feed) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingOldest(100))
@@ -57,7 +76,9 @@ final class Recognizer: MicrophoneRecognizer, @unchecked Sendable {
                 self?.record(error, message: "the speech engine failed while listening")
             }
         }
-        starting = Task { [weak self, analyzer, sound] in
+        starting = Task { [weak self, analyzer, sound, loading = prepared.loading] in
+            await loading.value
+            guard !Task.isCancelled else { return }
             do { try await analyzer.start(inputSequence: sound) } catch {
                 self?.record(error, message: "the speech engine would not start")
             }
@@ -100,11 +121,14 @@ final class Recognizer: MicrophoneRecognizer, @unchecked Sendable {
             // Keep the deadline in effect while awaiting the final text as well as the analyzer.
             let timeout = Task { [weak self, analyzer, reading] in
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                self?.prepared.loading.cancel()
+                self?.starting?.cancel()
                 self?.record(Scribe.Failure.said("Speech engine timed out"), message: "the speech engine timed out while finishing")
                 reading?.cancel()
                 await analyzer.cancelAndFinishNow()
             }
             defer { timeout.cancel() }
+            await starting?.value
             do { try await analyzer.finalizeAndFinishThroughEndOfInput() } catch {
                 record(error, message: "the speech engine would not finish")
                 reading?.cancel()
@@ -122,6 +146,7 @@ final class Recognizer: MicrophoneRecognizer, @unchecked Sendable {
 
     @discardableResult func cancel() -> Task<Void, Never> {
         lock.withLock { cancelled = true; closing = true; feed.finish() }
+        prepared.loading.cancel()
         starting?.cancel()
         reading?.cancel()
         return Task { [analyzer, starting, reading] in

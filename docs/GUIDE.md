@@ -18,7 +18,7 @@ Back to the [front page](../README.md).
 - **DICTATE.** Talk, and your words appear under the notch. Click the model name under the words to switch while speaking. The microphone stays open, earlier speech stays in the same transcript, and your choice carries over to the next dictation. Stop with the shortcut or click the words or meter. The text goes
   into the text box you are in, and onto the clipboard. While you talk, the Mac's sound is off, so the microphone hears
   only you. Or switch on HEAR THE MAC'S SOUND TOO, and what the Mac plays is written down as well: the other side of a
-  call, a video.
+  call, a video. For faster microphone startup, turn off **Remove background noise** in **Settings → Speech → Dictation**.
 - **TRANSCRIBE.** Writes down what is said in a video or a sound file. Press it, then PASTE LINK for the link on your
   clipboard, or CHOOSE FILE for one of your newest recordings. Or drag a video, a sound file or a link onto the notch.
   The notch shows how far it is; point at it for STOP TRANSCRIBING. The transcript is saved right on your Desktop as a
@@ -46,7 +46,7 @@ Back to the [front page](../README.md).
 - **Hyper Key.** Hold Caps Lock with another key, and it counts as Control, Option, Shift and Command at
   once. No app uses that combination, so every Caps Lock shortcut is yours. Off at first.
 - **Window Snapping.** Two fingers on a window's title bar: left or right for half the screen, diagonally for a
-  quarter, up to fill it, down to minimise. Rest, then up again, for full screen. Pinch to close. A dashed outline shows
+  quarter, up to fill it, down to minimise. To enter native full screen, keep your fingers down and continue upward past Fill until the outline turns green, then lift. Pinch to close. A dashed outline shows
   the destination on your desktop. The trackpad knocks as the choice changes. Lift to snap and the outline settles
   into place. Full screen uses green, minimise uses yellow, and close outlines the window in red. Reduce Motion keeps
   the preview static. In Settings → Window Snapping, click the illustrated desktop, move the pointer to preview a

@@ -3,6 +3,13 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.36 - 2026-12-03
+
+### Fixed
+
+- Dictate prepares Apple’s speech model in advance, shows each live result immediately and accepts a new press while the previous dictation finishes. Microphone startup avoids building a redundant input path when background noise removal is on.
+- Swiping up on a title bar selects desktop fill. Continuing upward with the same fingers turns the outline green. Lift to enter native macOS full screen.
+
 ## 0.10.35 - 2026-12-03
 
 ### Changed

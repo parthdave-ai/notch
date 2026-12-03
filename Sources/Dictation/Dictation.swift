@@ -31,11 +31,13 @@ struct Word {
     var done = false      // the text really is on the clipboard
     var pasted: Bool? = false    // nil when the paste was sent to an editor that did not expose its text field
     private(set) var words: [Word] = []
-    private var revealed = (count: 0, at: Date(), rate: 8.0)   // see `shown(at:)`
 
     @ObservationIgnored let loudness = Loudness()
     @ObservationIgnored var say: (String) -> Void = { _ in }        // shows a short line under the notch, e.g. why it could not start
     @ObservationIgnored private var ready: (Locale, AVAudioFormat)?   // what the recogniser needs, found at launch
+    @ObservationIgnored private var discovery: Task<(Locale, AVAudioFormat)?, Never>?
+    @ObservationIgnored private var preparedApple: Recognizer.Prepared?
+    @ObservationIgnored private var restartRequested = false
     @ObservationIgnored private var recognizer: MicrophoneSession?
     @ObservationIgnored private var engine: AVAudioEngine?            // owned only while dictating
     @ObservationIgnored private var watching: NSObjectProtocol?       // tells when `engine` stopped because its microphone changed
@@ -74,20 +76,51 @@ struct Word {
     /// INCOGNITO in Settings: dictating works as always but makes no sound (and the notch shows nothing; see `Console`).
     private var incognito: Bool { UserDefaults.standard.bool(forKey: Prefs.incognito) }
 
-    /// Called once at launch: finds what the recogniser needs (about 0.1 s, in the background), so that
-    /// the first dictation starts as fast as every later one.
+    /// Discover input devices and prepare the selected speech model off the first keypress.
     func prepare() {
         let warmInput = !Prefs.isSwitchedOff("DICT")
+        let cleanInput = warmInput && UserDefaults.standard.bool(forKey: Prefs.clean)
         Task.detached(priority: .utility) {
             LocalDictation.recover()
             // Pay the one-time device discovery cost off the first keypress. Recheck actual
             // ownership at each start so a call that began since launch is always respected.
             if warmInput { _ = RecordingMicrophone.current() }
+            if cleanInput {
+                // Look up the component without instantiating audio I/O or changing the playback route.
+                var description = AudioComponentDescription(componentType: kAudioUnitType_Output, componentSubType: kAudioUnitSubType_VoiceProcessingIO,
+                                                            componentManufacturer: kAudioUnitManufacturer_Apple, componentFlags: 0, componentFlagsMask: 0)
+                _ = AudioComponentFindNext(nil, &description)
+            }
         }
-        if selected == .apple, Hardware.canDictate {
-            Task(priority: .utility) { if let available = await Recognizer.setup(fetch: false) { ready = available } }
+        prepareNextAppleSession()
+    }
+
+    func prepareNextAppleSession() {
+        guard !shuttingDown, selected == .apple, !Prefs.isSwitchedOff("DICT") else {
+            preparedApple = nil
+            return
         }
-        // Loading the speech model is safe while idle. Allocate voice-processing I/O only when dictation starts.
+        guard started == nil, finishingSession == nil, preparedApple == nil else { return }
+        if let ready {
+            preparedApple = Recognizer.Prepared(locale: ready.0, format: ready.1)
+        } else if discovery == nil, Hardware.canDictate {
+            let probe = Task(priority: .utility) { await Recognizer.setup(fetch: false) }
+            discovery = probe
+            Task {
+                let available = await probe.value
+                discovery = nil
+                guard !shuttingDown, let available else { return }
+                ready = available
+                prepareNextAppleSession()
+            }
+        }
+    }
+
+    private func findAppleModel() async -> (Locale, AVAudioFormat)? {
+        if let ready { return ready }
+        if let discovery, let available = await discovery.value { return available }
+        guard !Task.isCancelled else { return nil }
+        return await Recognizer.setup(fetch: true)
     }
 
     /// The key in the panel, a press on the strip, or the global shortcut.
@@ -97,11 +130,16 @@ struct Word {
         else if preparingStart != nil {
             cancelStart()
             if !incognito { say("DICTATION CANCELED") }
-        } else if finishingSession == nil { start() }
+        } else if finishingSession != nil {
+            restartRequested.toggle()
+            if !incognito { say(restartRequested ? "STARTING AFTER DICTATION" : "DICTATION CANCELED") }
+        } else { start() }
     }
 
     /// A hidden shortcut can no longer stop the microphone, especially when Incognito hides the strip.
     func switchedOff() {
+        preparedApple = nil
+        restartRequested = false
         cancelStart()
         if started != nil { stop(allowPaste: false) }
     }
@@ -109,12 +147,6 @@ struct Word {
     private func cancelStart() {
         preparingStart?.cancel()
         preparingStart = nil
-    }
-
-    /// How many words to show at `date`. The recogniser delivers words about once a second, several at
-    /// a time; showing them one after another, quickly enough to be through in half a second, reads as typing.
-    func shown(at date: Date) -> Int {
-        min(words.count, revealed.count + Int(max(0, date.timeIntervalSince(revealed.at)) * revealed.rate))
     }
 
     private func start() {
@@ -141,7 +173,7 @@ struct Word {
             say("GETTING SPEECH MODEL")
             preparingStart = Task {
                 guard !Task.isCancelled else { return }
-                let available = await Recognizer.setup(fetch: true)
+                let available = await findAppleModel()
                 guard !Task.isCancelled else { return }
                 if let available { ready = available }
                 preparingStart = nil
@@ -164,7 +196,7 @@ struct Word {
         })
         guard activate(selection, in: recognizer) else { return }
         self.recognizer = recognizer
-        settled = ""; guess = ""; settledWords = []; words = []; revealed = (0, Date(), 8)
+        settled = ""; guess = ""; settledWords = []; words = []
         fade?.cancel(); copied = nil; done = false; pasted = false
         started = Date()
         recovery = MicrophoneRecovery()
@@ -260,7 +292,7 @@ struct Word {
         if model == .apple, ready == nil {
             say("GETTING SPEECH MODEL")
             preparingSwitch = Task {
-                let setup = await Recognizer.setup(fetch: true)
+                let setup = await findAppleModel()
                 guard !Task.isCancelled, self.recognizer === recognizer else { return }
                 guard let setup else { return say("NO SPEECH MODEL") }
                 ready = setup
@@ -277,7 +309,9 @@ struct Word {
                 switch model {
                 case .apple:
                     guard let ready else { throw CocoaError(.featureUnsupported) }
-                    return Recognizer(locale: ready.0, format: ready.1, update: update, failed: failed)
+                    let prepared = preparedApple ?? Recognizer.Prepared(locale: ready.0, format: ready.1)
+                    preparedApple = nil
+                    return Recognizer(prepared: prepared, update: update, failed: failed)
                 case .local(let local):
                     return try LocalDictation(provider: local.provider, update: update, failed: failed)
                 }
@@ -374,13 +408,15 @@ struct Word {
     /// Isolation) apply to Notch. True if that changed anything. Takes about a second, so it runs on `audio`, and
     /// before the engine starts. Other sound is left as loud as it was: macOS would turn it down otherwise.
     private nonisolated static func clean(_ engine: AVAudioEngine) -> Bool {
-        let microphone = engine.inputNode
-        guard !microphone.isVoiceProcessingEnabled else { return false }
-        do { try microphone.setVoiceProcessingEnabled(true) } catch {
+        // Enabling processing on either I/O node configures both. Going through the output node
+        // avoids constructing the ordinary microphone path immediately before replacing it.
+        let output = engine.outputNode
+        guard !output.isVoiceProcessingEnabled else { return false }
+        do { try output.setVoiceProcessingEnabled(true) } catch {
             Log.failed(.dictation, "the microphone's sound could not be cleaned", error: error)   // the dictation goes on with the sound as it is
             return false
         }
-        microphone.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
         return true
     }
 
@@ -461,6 +497,14 @@ struct Word {
                     self.muteOutput(false)
                     if self.sessionID == generation, !self.incognito { Sound.heard.play() }
                 }
+                defer {
+                    if self.sessionID == generation {
+                        if self.restartRequested {
+                            self.restartRequested = false
+                            self.start()
+                        } else { self.prepareNextAppleSession() }
+                    }
+                }
                 do {
                     try await recognizer.finish()
                     guard self.sessionID == generation else { return }
@@ -513,6 +557,9 @@ struct Word {
     func shutdown() {
         guard !shuttingDown else { return }
         shuttingDown = true
+        discovery?.cancel()
+        preparedApple = nil
+        restartRequested = false
         cancelStart()
         preparingSwitch?.cancel()
         fade?.cancel()
@@ -566,7 +613,6 @@ struct Word {
     /// The recogniser has something new: a `final` piece that will not change, or its current guess at what follows.
     func take(_ text: String, final: Bool) {
         let before = settled.last { !$0.isWhitespace }
-        let now = Date(), showing = shown(at: now)
         if final {
             let piece = spellOrdinals(text, after: before, previousWord: settledWords.last?.text)
             settled += piece
@@ -576,7 +622,6 @@ struct Word {
             guess = spellOrdinals(text, after: before, previousWord: settledWords.last?.text)
         }
         words = settledWords + split(guess)
-        revealed = (showing, now, max(8, Double(words.count - showing) * 2))
     }
 
     private func split(_ text: String) -> [Word] {
