@@ -47,7 +47,7 @@ Back to the [front page](../README.md).
   once. No app uses that combination, so every Caps Lock shortcut is yours. Off at first.
 - **Window Snapping.** Two fingers on a window's title bar: left or right for half the screen, diagonally for a
   quarter, up to fill the desktop immediately, down to minimise. To enter native full screen, keep your fingers down and push upward again. A fresh upward swipe on an already-filled title bar also enters full screen. The green outline confirms the second push and the window enters full screen immediately. Pinch to close. A dashed outline shows
-  the destination on your desktop. The trackpad knocks as the choice changes. Lift for a desktop placement and the outline settles
+  the destination on your desktop. When a snap lands, a supported trackpad gives one light click per gesture. You can turn this off in **Settings → Window Snapping → Trackpad Feedback**. Lift for a desktop placement and the outline settles
   into place. Full screen uses green, minimise uses yellow, and close outlines the window in red. Reduce Motion keeps
   the preview static. In Settings → Window Snapping, click the illustrated desktop, move the pointer to preview a
   placement, then click again to snap the sample. You can also practice with two fingers on the sample’s title bar.
@@ -73,7 +73,7 @@ app again. A short line under the notch says what happened (COPIED 120 CHARS) or
 - A Mac with Apple silicon (M1 or later).
 - macOS 26 (Tahoe) or later.
 - A notch is optional. Without one, the panel hangs from the top centre of the main screen.
-- Window Snapping needs a trackpad, built in or a Magic Trackpad. Knocks need a Force Touch trackpad.
+- Window Snapping needs a trackpad, built in or a Magic Trackpad. Trackpad feedback uses the macOS alignment haptic on supported hardware.
 - DICTATE needs a microphone and Apple's on-device speech engine, which Apple does not list by Mac; without either,
   DICTATE hides. It listens in your Mac's language when the engine has it, and in US English otherwise.
 - MIC in a recording needs a microphone. Switch MIC off to record without one. MIRROR and CAM hide when no camera is connected.
@@ -286,7 +286,6 @@ detail stops working, the rest carries on, and Notch still opens.
 | TEMP, FAN | sensor names in the Mac's SMC, read with public calls; they differ by chip | TEMP hides; FAN shows SWAP |
 | SWIPE | whether a screen shows a full-screen Space, and a window's full-screen state | full-screen windows may not move as they should |
 | SWIPE | a window's number | windows are found by position and size |
-| SWIPE | the trackpad's actuator, for knocks | the standard haptic, or none |
 | SWIPE | which trackpad gesture is a pinch | pinches pass through to the app |
 | HEAR | asking macOS whether System Audio Recording is allowed | it tries anyway, and macOS asks |
 | PERMISSIONS in Settings, the RESTART key | macOS's own record of each permission | SCREEN and ACCESSIBILITY show only ON or OFF, and SYSTEM AUDIO UNKNOWN; after you allow Screen Recording, quit Notch and open it again yourself |

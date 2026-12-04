@@ -34,6 +34,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.hyper) private var hyper = false   // Caps Lock is wanted as a hyper key
     @State private var hyperReadiness = FeatureReadiness.pending
     @AppStorage(Prefs.swipe) private var swipe = false   // two-finger swipes on a title bar move the window
+    @AppStorage(Prefs.snapHaptics) private var snapHaptics = true
     @State private var swipeReadiness = FeatureReadiness.pending
     @State private var trackpad = true
     @State private var transcriptionIssue: String?
@@ -149,6 +150,10 @@ struct SettingsView: View {
                                 Label("Recordings save to Desktop", systemImage: "folder")
                                     .font(.system(size: 12)).foregroundStyle(.secondary).padding(.top, 12)
                             case .snapping:
+                                settingsCard {
+                                    switchRow("Trackpad Feedback", icon: "hand.tap", detail: "One light click when a snap lands", on: snapHaptics) { snapHaptics.toggle() }
+                                }
+                                .padding(.bottom, 12)
                                 if looking { SnapGuide(enabled: swipe, readiness: swipeReadiness, hasTrackpad: trackpad) }
                             case .hyperKey:
                                 HyperKeyGuide(enabled: hyper, readiness: hyperReadiness)

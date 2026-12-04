@@ -11,7 +11,7 @@ function windows() {
   if (!bay || !map || !scr || !tp) return;
   const cv = $('.wn-sheet', scr), win = $('.wn-win', scr), ptr = $('.wn-ptr', scr), outline = $('.wn-outline', scr), dock = $('.wn-dock', scr), dockMin = $('.wn-dock-min', scr);
   const fingers = $$('.wn-finger', tp), dots = fingers.map(f => $('.wn-dot', f)), trails = fingers.map(f => $('.wn-trail', f));
-  const rings = $$('.wn-ring', tp), hold = $('.wn-hold', tp), holdArc = $('circle', hold);
+  const ring = $('.wn-ring', tp), hold = $('.wn-hold', tp), holdArc = $('circle', hold);
   const keys = $$('.wn-key', map), stepEls = $$('.step', bay);
   const nowPic = $('.wn-now .wn-pic', root), nowName = $('.wn-now b', root), nowHow = $('.wn-now > span:last-child', root), sayEl = $('[aria-live]', bay);
   const touchy = () => (touch && touch()) || matchMedia('(pointer: coarse)').matches;
@@ -153,14 +153,12 @@ function windows() {
   }
   const middle = () => ({ x: (from[0].x + from[1].x + gone[0].x + gone[1].x) / 2, y: (from[0].y + from[1].y + gone[0].y + gone[1].y) / 2 });
   const place = (el, m) => { el.style.left = `calc(50% + ${m.x}px)`; el.style.top = `calc(var(--cy) + ${m.y}px)`; };
-  // A knock is felt, not heard (Knock.swift: the trackpad's actuator), so it is drawn as a ring and makes no sound; twice
-  // for full screen and close. (With Sound on, the keys themselves tick and press like any control: app.js.)
-  function knock(twice) {
-    const m = middle();
-    rings.forEach(r => { r.classList.remove('is-go'); place(r, m); });
+  // Show one native trackpad click when the first placement in the gesture lands.
+  function landingClick() {
+    ring.classList.remove('is-go');
+    place(ring, middle());
     void tp.offsetWidth;
-    rings[0].classList.add('is-go');
-    if (twice) rings[1].classList.add('is-go');
+    ring.classList.add('is-go');
   }
   function rest(ms) {   // the fingers hold still on "fill" for a moment
     place(hold, middle());
@@ -212,23 +210,29 @@ function windows() {
     preview(null);
     go(travel(p), ms);
     await wait(ms * .4);
-    // 3. Show the selected destination and the trackpad knock.
+    // 3. Show the selected destination.
     const first = p.id === 'full' ? P.fill : p;
     stepTo(3, ms * .6 + 700 * k + (p.id === 'full' ? 1580 * k : 0));
-    preview(first); knock(!!first.whole);
+    preview(first);
     await wait(ms * .6 + 700 * k);
-    if (p.id === 'full') {   // rest on fill, then push on: full screen, green, two knocks
-      rest(460 * k); await wait(560 * k);
+    if (p.id === 'full') {   // Fill lands during the same gesture before the further push selects full screen.
+      rest(460 * k);
+      await land(first, wait);
+      landingClick();
+      await wait(380 * k);
       const push = 260 * k;
       go(travel(p, 2), push); await wait(push * .45);
       hold.classList.remove('is-on');
-      preview(p); knock(true);
+      preview(p);
       await wait(push * .55 + 760 * k);
     }
-    // 4. Lift to move the window into the preview.
+    // Full screen commits on the second push. Other placements finish on lift.
     stepTo(4, LAND[p.id] || 180);
-    lift(); outline.hidden = true;
+    outline.hidden = true;
+    if (p.id !== 'full') lift();
     await land(p, wait);
+    if (p.id === 'full') lift();
+    else landingClick();
     await wait(1400 * k);
   }
 
@@ -250,7 +254,7 @@ function windows() {
   // Anything in the middle of a gesture, put down at once: the fingers lift, the picture goes, the window stays where it is.
   function settle() {
     lift(); outline.hidden = true;
-    rings.forEach(r => r.classList.remove('is-go'));
+    ring.classList.remove('is-go');
   }
   const turns = window.Kit.turns;
   // The visitor drives: the demo holds its turn and nothing else on the page moves, until a moment after their gesture

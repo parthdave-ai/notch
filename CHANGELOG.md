@@ -3,6 +3,13 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.41 - 2026-12-04
+
+### Changed
+
+- Window snaps have short, damped clicks. Halves lean left or right in stereo, full screen has a more open resonance, minimise sweeps down, and close ends with a muted tap.
+- Window Snapping gives one native trackpad click when a gesture lands. Moving between preview outlines is silent. Settings → Window Snapping → Trackpad Feedback controls the click independently of Sound Effects.
+
 ## 0.10.40 - 2026-12-04
 
 ### Fixed

@@ -43,14 +43,6 @@ enum PrivateCalls {
     /// The window server's number for an app's window. Without it: windows are found by their frames.
     static let windowNumber: (@convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError)? = find("_AXUIElementGetWindow")
 
-    // The trackpad's actuator, in MultitouchSupport (Knock). Without any of these, or without the library: the
-    // public haptic call instead. Without `actuatorClose` alone, the trackpad is not let go of when idle.
-    private static let multitouch = dlopen("/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport", RTLD_NOW)
-    static let actuatorCreate: (@convention(c) (UInt64) -> Unmanaged<CFTypeRef>?)? = find("MTActuatorCreateFromDeviceID", in: multitouch)
-    static let actuatorOpen: (@convention(c) (CFTypeRef) -> Int32)? = find("MTActuatorOpen", in: multitouch)
-    static let actuatorClose: (@convention(c) (CFTypeRef) -> Int32)? = find("MTActuatorClose", in: multitouch)
-    static let actuate: (@convention(c) (CFTypeRef, Int32, UInt32, Float, Float) -> Int32)? = find("MTActuatorActuate", in: multitouch)
-
     // macOS's permission service, as the open-source AudioCap uses it: in MacSound, for hearing what the Mac plays,
     // and in Permissions, for the PERMISSIONS block in Settings and the RESTART key.
     private static let tcc = dlopen("/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC", RTLD_NOW)

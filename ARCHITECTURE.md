@@ -184,7 +184,7 @@ in the settings, and which calls are not in Apple's published SDK.
 - `Bars.swift`: verifies through Accessibility that a point is strictly on the top section of a real standard window.
 - `WindowList.swift`: the windows on screen, front to back, from the window server.
 - `Spaces.swift`: whether a display shows a full-screen Space.
-- `Knock.swift`: the knocks felt in the trackpad.
+- `SnapHaptic.swift`: one native alignment click per completed gesture.
 - `AX.swift`: small helpers for asking another app through Accessibility; the text-box test.
 
 ## How the parts talk
@@ -228,7 +228,7 @@ in the settings, and which calls are not in Apple's published SDK.
   the pointer has been and gone, or 30 seconds pass. STOP: `Shrink.stop` cancels the task and removes the unfinished
   copy. Several files, a sound file or a link go to TRANSCRIBE as before.
 - **SWIPE:** `Swipe.route` on the tap's thread → `Bars.ask` on a worker queue for display, window and Accessibility
-  checks → `move` → `Knock.knock` and `Pointer.show` → fingers lift → `Windows.send`.
+  checks → `move` → `Pointer.show` → `Windows.send` → confirmed placement plays sound and optional trackpad feedback.
 - **The hyper key:** its tap's thread → `Hyper.route`: while F18 (Caps Lock) is held, every other key gets ⌃⌥⇧⌘.
 - **The watchdog:** while the hyper key or swiping runs, `Watchdog` listens to macOS's Accessibility notification and
   checks `AXIsProcessTrusted()`. If permission is removed, it calls `Hyper.stop` and `Swipe.stop`. Their switches stay
@@ -250,7 +250,6 @@ in the settings, and which calls are not in Apple's published SDK.
   - `notch.macsound` (`MacSound`): making and taking down the system-audio tap;
   - `notch.bars` (`Bars`): Accessibility questions about toolbars;
   - `notch.windows` (`Windows`): moving windows, with a time limit on every question to an app;
-  - `notch.knock` (`Knock`): the trackpad's actuator, whose calls take 3 to 35 ms.
 - **Core Audio's real-time thread** calls `Backlog.write` with each piece of the Mac's sound. It never allocates, and
   holds its lock only while it copies.
 - **The microphone's thread** calls `MacSound.mix`, `Loudness.take` and `Recognizer.hear` for each buffer.
@@ -298,7 +297,6 @@ still starts Notch, and the part falls back as the last column says.
 |---|---|---|---|
 | `_CGSDefaultConnection`, `CGSManagedDisplayGetCurrentSpace`, `CGSGetActiveSpace`, `CGSSpaceGetType` | `Spaces` | whether a display shows a full-screen Space | "not full screen" |
 | `_AXUIElementGetWindow` | `Windows` | a window's number | windows are found by their frames |
-| `MTActuatorCreateFromDeviceID`, `MTActuatorOpen`, `MTActuatorClose`, `MTActuatorActuate` (MultitouchSupport) | `Knock` | the knocks | the public haptic call |
 | `TCCAccessPreflight` (TCC) | `MacSound`, `Permissions` (PERMISSIONS in Settings; the RESTART key, through `Permissions.screenNeedsRestart`, from `Tools.run`) | whether a permission is given, without asking | `MacSound` simply tries; `Permissions` tells SCREEN and ACCESSIBILITY only ON or OFF, and SYSTEM AUDIO not at all; no RESTART key: after allowing Screen Recording, quit Notch and open it again |
 | `responsibility_get_pid_responsible_for_pid` | `Stats` | which app a helper process belongs to, for FREE | each process counts alone |
 

@@ -331,6 +331,24 @@ struct CheckFailure: Error, CustomStringConvertible {
             let (_, currentQuit) = try visibleQuit()
             try check(initialQuit == currentQuit, "Quit stays visible in the same place on " + page)
             passed.append("Settings opens " + page + " and exposes " + control)
+            if page == "Window Snapping" {
+                let prefs = UserDefaults.standard
+                let saved = prefs.persistentDomain(forName: Bundle.main.bundleIdentifier!)?[Prefs.snapHaptics]
+                defer {
+                    if let saved { prefs.set(saved, forKey: Prefs.snapHaptics) }
+                    else { prefs.removeObject(forKey: Prefs.snapHaptics) }
+                }
+                let sound = prefs.bool(forKey: Prefs.effects)
+                guard let toggle = elements(in: window).first(where: { labels($0).contains("Trackpad Feedback") && $0.string(kAXRoleAttribute) == kAXCheckBoxRole }),
+                      let before = toggle.value(kAXValueAttribute) as? NSNumber else { throw CheckFailure("Missing Trackpad Feedback switch") }
+                for expected in [!before.boolValue, before.boolValue] {
+                    guard AXUIElementPerformAction(toggle, kAXPressAction as CFString) == .success else { throw CheckFailure("Cannot press Trackpad Feedback") }
+                    try await waitFor("Trackpad Feedback did not save independently of Sound Effects") {
+                        prefs.bool(forKey: Prefs.snapHaptics) == expected && prefs.bool(forKey: Prefs.effects) == sound
+                    }
+                }
+                passed.append("Trackpad Feedback saves both positions independently of Sound Effects")
+            }
             if page == "Recording" {
                 let prefs = UserDefaults.standard
                 let domain = prefs.persistentDomain(forName: Bundle.main.bundleIdentifier!) ?? [:]

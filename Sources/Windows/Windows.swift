@@ -24,6 +24,7 @@ enum Windows {
     /// One swipe's request, with what is needed to finish it later.
     private struct Job {
         let target: Target, place: Place, pointer: CGPoint, lifted: Double, request: WindowRequests.Request
+        let haptic: SnapHaptic
         var room: CGRect
         let app: AXUIElement
         var window: AXUIElement
@@ -52,7 +53,7 @@ enum Windows {
     }
 
     /// Sends `target` to `place`. `room` is the usable part of the screen the fingers were on, `lifted` when they came up.
-    static func send(_ target: Target, to place: Place, pointer: CGPoint = .zero, room: CGRect, lifted: Double) {
+    static func send(_ target: Target, to place: Place, pointer: CGPoint = .zero, room: CGRect, lifted: Double, haptic: SnapHaptic = SnapHaptic()) {
         let request = requests.begin(target.number)
         queue.async {
             let app = AXUIElementCreateApplication(target.app)
@@ -75,7 +76,7 @@ enum Windows {
                     }
                     return
                 }
-                let job = Job(target: target, place: place, pointer: pointer, lifted: lifted, request: request, room: room, app: app, window: window)
+                let job = Job(target: target, place: place, pointer: pointer, lifted: lifted, request: request, haptic: haptic, room: room, app: app, window: window)
                 // The explicit sideways follow-up can reverse entry as soon as the exact window reports full screen.
                 // Other swipes finish a pending transition before applying their action.
                 if !target.followingEntry, let change = changing[request.id], CACurrentMediaTime() - change.since < 3 {
@@ -179,7 +180,7 @@ enum Windows {
         }
         // Fresh out of full screen, macOS may still put the window back where it was before as the Space transition
         // finishes: verify at 0.3 s and 0.65 s with a fresh Desktop `visibleFrame` and re-apply placement if moved.
-        guard let placed = place(job, onLanding: { sound(job.place) }), fresh else { return }
+        guard let placed = place(job, onLanding: { confirm(job) }), fresh else { return }
         for delay in [0.3, 0.65] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                 let latestRoom = Windows.room(at: job.pointer, fallback: job.target.frame)
@@ -197,8 +198,12 @@ enum Windows {
     }
 
     /// Feedback follows the first confirmed result. Placement retries and changing the preview stay silent.
-    private static func sound(_ place: Place) {
-        DispatchQueue.main.async { if Swipe.running { SnapSound.play(place) } }
+    private static func confirm(_ job: Job) {
+        DispatchQueue.main.async {
+            guard Swipe.running, job.current else { return }
+            job.haptic.confirm()
+            SnapSound.play(job.place)
+        }
     }
 
     /// Waits for `change` (into or out of full screen) to be done, re-acquiring the window element if the app
@@ -271,8 +276,8 @@ enum Windows {
             guard asked == .success || asked == .cannotComplete else {
                 return tell("NO FULL SCREEN", "a window would not go full screen", code: asked)
             }
-            settle(live, (CACurrentMediaTime(), true, away)) { _, done in
-                if done { sound(.full) }
+            settle(live, (CACurrentMediaTime(), true, away)) { settled, done in
+                if done { confirm(settled) }
                 else { tell("NO FULL SCREEN", "a window did not reach full screen in time") }
             }
         }
@@ -286,7 +291,7 @@ enum Windows {
         let pressed = AXUIElementPerformAction(button, kAXPressAction as CFString)
         guard pressed == .success || pressed == .cannotComplete else { return setFullScreen(job) }
         settle(job, (CACurrentMediaTime(), true, away)) { live, done in
-            if done { sound(.full) }
+            if done { confirm(job) }
             else { setFullScreen(live) }   // Setting true is safe even if a slow button press just landed.
         }
     }
@@ -310,7 +315,7 @@ enum Windows {
             }
             return false
         }) { done in
-            if done { sound(job.place) }
+            if done { confirm(job) }
             else { tell("WILL NOT MINIMISE", "a window did not minimise in time") }
         }
     }
@@ -332,7 +337,7 @@ enum Windows {
             closed = !now.contains(job.id)
             return closed || !now.subtracting(before).isEmpty   // a new sheet may ask about saving
         }) { done in
-            if closed { sound(job.place) }
+            if closed { confirm(job) }
             // An app that did not answer the press in time and shows nothing may be busy: that is not a refusal.
             if !done, pressed != .cannotComplete { tell("WILL NOT CLOSE", "a window did not close", code: pressed) }
         }

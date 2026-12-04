@@ -30,6 +30,7 @@ let logic = [
     "Windows/Layout.swift",
     "Windows/GestureReplay.swift",
     "Windows/Place.swift",
+    "Windows/SnapHaptic.swift",
     "Settings/PracticeSurface.swift", // local responder tested with synthetic events and no window
     "Settings/LoginItem.swift", // approval states only; tests do not register or unregister a login item
     "Windows/WindowList.swift",

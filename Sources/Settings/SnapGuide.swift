@@ -16,6 +16,7 @@ struct SnapGuide: View {
     @State private var inputID = 0
     @State private var initiallyArmed = false
     @State private var practicing = false
+    @State private var touchHaptic: SnapHaptic?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -40,6 +41,7 @@ struct SnapGuide: View {
                                         CGRect(x: sample.minX, y: sample.minY, width: sample.width, height: PracticeDesktop.titleHeight),
                                     initiallyArmed: initiallyArmed, desktopFilled: placed == .fill,
                                     filledDuringSwipe: {
+                                        touchHaptic?.confirm()
                                         placed = .fill
                                         message = "Continue up for full screen"
                                     }, started: beginPractice,
@@ -102,6 +104,7 @@ struct SnapGuide: View {
     }
 
     private func beginPractice(_ usingPointer: Bool) {
+        touchHaptic = usingPointer ? nil : SnapHaptic()
         demo?.cancel()
         demo = nil
         if placed == .close || placed == .minimize { placed = nil }
@@ -112,6 +115,7 @@ struct SnapGuide: View {
     }
 
     private func cancelPractice() {
+        touchHaptic = nil
         practicing = false
         candidate = nil
         fingers = []
@@ -124,6 +128,7 @@ struct SnapGuide: View {
     }
 
     private func finishPractice(_ target: Place?) {
+        if target != nil { touchHaptic?.confirm() }
         cancelPractice()
         guard let target else { message = "Try a longer gesture"; return }
         withAnimation(reduceMotion ? nil : .easeOut(duration: SnapAppearance.settleDuration)) { placed = target }

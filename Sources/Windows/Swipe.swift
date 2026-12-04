@@ -29,6 +29,7 @@ enum Swipe {
     private static var squeeze: CGFloat = 0
     private static var fullScreenSwipe = FullScreenSwipe()
     private static var sentFill = false
+    private static var haptic = SnapHaptic()
     private static var session = 0
     private static var window: Target?
     private static var holding: Gesture?
@@ -270,6 +271,7 @@ enum Swipe {
     private static func start(_ target: Target, at event: CGEvent, pinch: Bool = false) {
         window = target; travel = .zero; pick = nil; shown = false; anchor = event.location
         fullScreenSwipe = FullScreenSwipe(startsFilled: target.desktopFilled); sentFill = false; last = CACurrentMediaTime()
+        haptic = SnapHaptic()
         session += 1
         if event.type == .scrollWheel { sign = NSEvent(cgEvent: event)?.isDirectionInvertedFromDevice == false ? -1 : 1 }
         if pinch { pinching = true; squeeze = 0; pinched = last } else { active = true }
@@ -292,11 +294,12 @@ enum Swipe {
         let lifted = CACurrentMediaTime(), wasShown = shown, pointer = anchor
         if place == .full || (place == .fill && sentFill) { Bars.remember(target, at: pointer, since: lifted, fromFill: place == .fill) }
         let alreadyPlaced = place == .fill && sentFill
+        let gestureHaptic = haptic
         shown = false
         DispatchQueue.main.async {
             guard running else { return }
             let display = Windows.displayBounds(at: pointer, fallback: target.frame)
-            if let place, !alreadyPlaced { Windows.send(target, to: place, pointer: pointer, room: display.room, lifted: lifted) }
+            if let place, !alreadyPlaced { Windows.send(target, to: place, pointer: pointer, room: display.room, lifted: lifted, haptic: gestureHaptic) }
             if wasShown { Pointer.finish(place, target: target, display: display) }
         }
     }
@@ -324,7 +327,6 @@ enum Swipe {
 
         if now != pick {
             pick = now
-            Knock.knock(twice: now?.whole == true)
             if now == .full {
                 // A deliberate second push is the full-screen command. Retire this target now so
                 // additional deltas, a stationary hold and the eventual lift cannot issue another command.
@@ -333,10 +335,10 @@ enum Swipe {
             } else {
                 if now == .fill, !sentFill, let target = window, !target.fullScreen {
                     sentFill = true
-                    let point = anchor, started = CACurrentMediaTime()
+                    let point = anchor, started = CACurrentMediaTime(), gestureHaptic = haptic
                     DispatchQueue.main.async {
                         guard running else { return }
-                        Windows.send(target, to: .fill, pointer: point, room: Windows.room(at: point, fallback: target.frame), lifted: started)
+                        Windows.send(target, to: .fill, pointer: point, room: Windows.room(at: point, fallback: target.frame), lifted: started, haptic: gestureHaptic)
                     }
                 }
                 preview(now)
@@ -373,7 +375,6 @@ enum Swipe {
             let now = SwipeMath.pinchPlace(squeeze: squeeze, current: pick)
             if now != pick {
                 pick = now
-                Knock.knock(twice: now?.whole == true)
                 preview(now)
             } else if !shown, squeeze <= SwipeMath.pinchPreview {
                 preview(nil)

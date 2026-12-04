@@ -64,8 +64,8 @@ func snapCuesAreShortStereoClipsWithQuietEdges(_ place: Place) {
     #expect(samples.prefix(2).allSatisfy { $0 == 0 })
     #expect(samples.suffix(2).allSatisfy { $0 == 0 })
     let peak = samples.map { abs(Int($0)) }.max() ?? 0
-    #expect((2000...9500).contains(peak))
-    #expect((0.09...0.22).contains(Double(samples.count) / Double(2 * PCM16.sampleRate)))
+    #expect((2000...5900).contains(peak))
+    #expect((0.045...0.130).contains(Double(samples.count) / Double(2 * PCM16.sampleRate)))
 }
 
 @Test func snapDirectionIsAudibleInStereoAndMono() {
@@ -88,4 +88,29 @@ func snapCuesAreShortStereoClipsWithQuietEdges(_ place: Place) {
         mono.insert(mix)
     }
     #expect(mono.count == Place.allCases.count)
+}
+
+@Test @MainActor func aTwoStageSnapMakesOneHapticRequestAndHonorsTheIndependentSwitch() {
+    var clicks = 0
+    let swipe = SnapHaptic()
+    swipe.confirm(enabled: true) { clicks += 1 }
+    swipe.confirm(enabled: true) { clicks += 1 }
+    #expect(clicks == 1)
+    let silent = SnapHaptic()
+    silent.confirm(enabled: false) { clicks += 1 }
+    silent.confirm(enabled: true) { clicks += 1 }
+    #expect(clicks == 1)
+    SnapHaptic().confirm(enabled: true) { clicks += 1 }
+    #expect(clicks == 2)
+}
+
+@Test(arguments: Place.allCases)
+func snapCuesAttackPromptlyAndDecayBeforeTheTail(_ place: Place) {
+    let samples = SnapSound.wave(for: place).samples
+    let early = samples.prefix(2 * PCM16.sampleRate / 100)   // first 10 ms
+    let tail = samples.suffix(early.count)
+    let startPower = early.reduce(0.0) { $0 + Double($1) * Double($1) }
+    let tailPower = tail.reduce(0.0) { $0 + Double($1) * Double($1) }
+    #expect(tailPower < 0.01 * startPower)
+    #expect(early.map { abs(Int($0)) }.max() ?? 0 > 2000)
 }

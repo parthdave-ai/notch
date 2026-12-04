@@ -6,10 +6,10 @@ import Testing
 // folder of their own that goes after the test: Notch's settings and ~/Library/Preferences are never touched.
 
 @Test func keysAreTheOnesSettingsAreSavedUnder() {
-    #expect([Prefs.hidden, Prefs.incognito, Prefs.effects, Prefs.hyper, Prefs.swipe, Prefs.paste, Prefs.hush, Prefs.hear, Prefs.clean,
+    #expect([Prefs.hidden, Prefs.incognito, Prefs.effects, Prefs.hyper, Prefs.swipe, Prefs.snapHaptics, Prefs.paste, Prefs.hush, Prefs.hear, Prefs.clean,
               Prefs.quality, Prefs.fps, Prefs.camShape, Prefs.camWidth, Prefs.speakers, Prefs.capsLockIsF18, Prefs.mutedOutput,
               Prefs.welcomed, Prefs.warmedFor, Prefs.toldPasteNeedsAccessibility]
-            == ["hidden", "incognito", "effects", "hyper", "swipe", "paste", "hush", "hear", "clean",
+            == ["hidden", "incognito", "effects", "hyper", "swipe", "snapHaptics", "paste", "hush", "hear", "clean",
                 "quality", "fps", "camShape", "camWidth", "speakers", "capsLockIsF18", "mutedOutput",
                 "welcomed", "warmedFor", "toldPasteNeedsAccessibility"])
     #expect(Prefs.shortcut("SHOT") == "shortcut.SHOT")
@@ -24,6 +24,7 @@ let todaysReads: [String: (UserDefaults) -> Any] = [
     "effects": { $0.object(forKey: "effects") as? Bool != false },         // Sounds: on unless switched off
     "hyper": { $0.bool(forKey: "hyper") },
     "swipe": { $0.bool(forKey: "swipe") },
+    "snapHaptics": { $0.object(forKey: "snapHaptics") as? Bool != false },
     "shortcut.SHOT": { $0.string(forKey: "shortcut.SHOT") ?? "1,6144,⌃⌥S" },   // Hotkeys' `standard`
     "shortcut.TEXT": { $0.string(forKey: "shortcut.TEXT") ?? "17,6144,⌃⌥T" },
     "shortcut.REC": { $0.string(forKey: "shortcut.REC") ?? "15,6144,⌃⌥R" },

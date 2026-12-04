@@ -132,7 +132,6 @@
 #windows .wn-tp.is-down .wn-trail { opacity: 1; }
 #windows .wn-ring { position: absolute; left: 50%; top: var(--cy); width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, .8); opacity: 0; pointer-events: none; }
 #windows .wn-ring.is-go { animation: wn-knock .62s cubic-bezier(.15, .7, .3, 1) both; }
-#windows .wn-ring + .wn-ring.is-go { animation-delay: .12s; }
 @keyframes wn-knock { from { opacity: .9; transform: scale(.3); } to { opacity: 0; transform: scale(1.5); } }
 /* a rest: the fingers hold still for a moment before pushing on */
 #windows .wn-hold { position: absolute; left: 50%; top: var(--cy); width: 60px; height: 60px; margin: -30px 0 0 -30px; overflow: visible; fill: none; stroke: rgba(255, 255, 255, .85); stroke-width: 1.5; stroke-linecap: round; opacity: 0; transform: rotate(-90deg); transition: opacity .2s; }

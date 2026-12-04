@@ -134,7 +134,7 @@ enum Hardware {
     struct Trackpad {
         var builtIn: Bool      // the MacBook's own, not a Magic Trackpad
         var forceTouch: Bool   // it feels how hard it is pressed
-        var actuator: Bool     // it can play a click by itself; SWIPE's knocks use the built-in one's
+        var actuator: Bool     // it supports trackpad haptics
     }
 
     /// Every trackpad connected now. A mouse is not one, a Magic Mouse included.

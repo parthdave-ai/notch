@@ -13,6 +13,7 @@ enum Prefs {
     static let updateInstallAttempt = "updateInstallAttempt"
     // Keys and windows.
     static let hyper = "hyper"           // Caps Lock as a hyper key
+    static let snapHaptics = "snapHaptics"
     static let swipe = "swipe"           // two-finger swipes on a title bar move the window
     /// The key for a tool's global shortcut (SHOT, TEXT, REC, DICT), saved as "key code,modifiers,label".
     static func shortcut(_ tool: String) -> String { "shortcut." + tool }
@@ -49,7 +50,7 @@ enum Prefs {
     /// plain read (`bool(forKey:)`, `string(forKey:)`) gives this value for a setting that was never changed.
     static let defaults: [String: Any] = [
         hidden: "", incognito: false, effects: true, automaticUpdates: true,
-        hyper: false, swipe: false,
+        hyper: false, swipe: false, snapHaptics: true,
         // 6144 is Control and Option; 6912 is all four modifiers, which is what Caps Lock sends as a hyper key.
         shortcut("SHOT"): "1,6144,⌃⌥S", shortcut("TEXT"): "17,6144,⌃⌥T", shortcut("REC"): "15,6144,⌃⌥R", shortcut("DICT"): "2,6912,⇪D",
         dictationModel: "apple", paste: true, hush: true, hear: false, clean: true,
