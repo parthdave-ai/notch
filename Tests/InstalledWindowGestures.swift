@@ -110,12 +110,16 @@ struct GestureFailure: LocalizedError {
     scroll(.ended, at: point)
     try await waitFor("Downward swipe minimizes the test window") { window.isMiniaturized }
     window.deminiaturize(nil)
+    NSApp.activate(ignoringOtherApps: true)
     window.makeKeyAndOrderFront(nil)
-    try await Task.sleep(for: .milliseconds(600))
+    try await waitFor("The test window regains focus after minimizing") {
+        !window.isMiniaturized && (try? assertOwns(titlePoint())) != nil
+    }
 
     point = titlePoint()
     try assertOwns(point)
-    for (phase, amount) in [(NSEvent.Phase.began, 0.0), (.changed, -0.45), (.ended, 0.0)] {
+    let pinch: [(CGScrollPhase, NSEvent.Phase, Double)] = [(.began, .began, 0), (.changed, .changed, -0.45), (.ended, .ended, 0)]
+    for (phase, nativePhase, amount) in pinch {
         let event = CGEvent(source: nil)!
         event.type = CGEventType(rawValue: UInt32(NSEvent.EventType.gesture.rawValue))!
         event.location = point
@@ -123,7 +127,7 @@ struct GestureFailure: LocalizedError {
         event.setIntegerValueField(CGEventField(rawValue: 110)!, value: 8)
         event.setDoubleValueField(CGEventField(rawValue: 113)!, value: amount)
         event.setIntegerValueField(CGEventField(rawValue: 132)!, value: Int64(phase.rawValue))
-        guard let native = NSEvent(cgEvent: event), native.type == .magnify, native.phase == phase,
+        guard let native = NSEvent(cgEvent: event), native.type == .magnify, native.phase == nativePhase,
               abs(native.magnification - amount) < 0.001 else { throw GestureFailure("Could not construct the requested magnification event") }
         event.post(tap: .cghidEventTap)
         try await Task.sleep(for: .milliseconds(30))
