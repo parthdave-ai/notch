@@ -13,8 +13,10 @@ trap 'exit 1' HUP INT TERM
 repo="$tmp/project"
 mkdir -p "$repo/scripts" "$repo/Sources" "$tmp/bin"
 cp build.sh install.sh release.sh .gitignore "$repo"
-cp scripts/package-dmg.sh scripts/rules.sh scripts/sign-update.swift "$repo/scripts"
-cp -R Updater "$repo/"
+cp scripts/package-dmg.sh scripts/rules.sh scripts/sign-update.swift scripts/bundle-speech.sh "$repo/scripts"
+cp -R Updater ModelDownload "$repo/"
+mkdir -p "$repo/Sources/Transcribe"
+cp Sources/Transcribe/SpeechModelAsset.swift "$repo/Sources/Transcribe/"
 cp -R Resources "$repo"
 # The fixture signs its own archives without accessing the maintainer’s Keychain.
 export NOTCH_UPDATE_SIGNING_KEY_FILE="$tmp/fixture-key"
@@ -24,6 +26,7 @@ cp VERSION CHANGELOG.md "$repo"
 cp Sources/App/main.swift "$repo/Sources"
 mkdir "$repo/Sources/New Segment"
 touch "$repo/Sources/New Segment/Extra Tool.swift"
+export TEST_MODEL_EXECUTABLE="$source_app/Contents/MacOS/NotchModelDownload"
 export TEST_UPDATE_EXECUTABLE="$source_app/Contents/MacOS/NotchUpdate"
 export TEST_EXECUTABLE="$source_app/Contents/MacOS/Notch"
 cat > "$tmp/bin/swiftc" <<'SWIFT'
@@ -32,10 +35,14 @@ set -eu
 [ -z "${FAIL_COMPILER:-}" ] || exit 1
 while [ "$#" -gt 0 ]; do
     if [ "$1" = -o ]; then
-        case "$2" in */NotchUpdate) cp "$TEST_UPDATE_EXECUTABLE" "$2" ;; *) cp "$TEST_EXECUTABLE" "$2" ;; esac
+        case "$2" in
+            */NotchUpdate) cp "$TEST_UPDATE_EXECUTABLE" "$2" ;;
+            */NotchModelDownload) cp "$TEST_MODEL_EXECUTABLE" "$2" ;;
+            *) cp "$TEST_EXECUTABLE" "$2" ;;
+        esac
         exit
     fi
-    case "$1" in Sources/*) [ -f "$1" ] || { echo "Missing source argument: $1" >&2; exit 1; } ;; esac
+    case "$1" in Sources/*|ModelDownload/*|Updater/*) [ -f "$1" ] || { echo "Missing source argument: $1" >&2; exit 1; } ;; esac
     shift
 done
 exit 1
