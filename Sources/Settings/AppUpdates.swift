@@ -10,6 +10,7 @@ import Observation
     private(set) var busy = false
     private(set) var ready: String?
     private(set) var message: String?
+    private(set) var offersManualDownload = false
     @ObservationIgnored private var polling: Task<Void, Never>?
     @ObservationIgnored private var job: Task<Void, Never>?
     @ObservationIgnored private var child: Process?
@@ -94,6 +95,7 @@ import Observation
                 if Task.isCancelled { message = nil; return }
                 settings.set(Date().addingTimeInterval(3600), forKey: Prefs.nextUpdateCheck)
                 message = error.localizedDescription
+                offersManualDownload = true
             }
         }
     }
@@ -141,6 +143,7 @@ import Observation
                 if Task.isCancelled { message = "Update ready"; return }
                 settings.set(version, forKey: Prefs.updateInstallAttempt)
                 message = error.localizedDescription
+                offersManualDownload = true
                 // A manual recheck downloads a fresh copy if the cache was removed or damaged.
                 ready = nil
                 settings.removeObject(forKey: Prefs.downloadedUpdate)
@@ -150,7 +153,7 @@ import Observation
 
     private func mayRestart(_ automatically: Bool) -> Bool { idle() && (!automatically || !NSApp.isActive) }
 
-    private func begin(automatically: Bool) { busy = true; background = automatically }
+    private func begin(automatically: Bool) { busy = true; background = automatically; offersManualDownload = false }
     private func finish() { busy = false; background = false; child = nil; job = nil }
     private func issue(_ message: String) -> NSError {
         NSError(domain: "NotchUpdates", code: 1, userInfo: [NSLocalizedDescriptionKey: message])

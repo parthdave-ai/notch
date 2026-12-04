@@ -279,6 +279,12 @@ struct SettingsView: View {
         if let message = updates.message {
             Text(message).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(nil).padding(.bottom, 7)
         }
+        if updates.offersManualDownload, let address = Bundle.main.object(forInfoDictionaryKey: "NotchDownloadURL") as? String,
+           let url = URL(string: address) {
+            SwiftUI.Link(destination: url) { Label("Download for Mac", systemImage: "arrow.down.circle") }
+                .buttonStyle(.bordered)
+                .padding(.bottom, 7)
+        }
         Divider()
         switchRow("Automatic Updates", icon: "arrow.down.circle", on: updates.automatic) {
             updates.setAutomatic(!updates.automatic)

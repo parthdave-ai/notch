@@ -17,6 +17,7 @@ private final class ReleaseRedirects: NSObject, URLSessionTaskDelegate {
 enum NotchUpdate {
     private static let fm = FileManager.default
     private static let repository = "parthdave-ai/notch"
+    private static let releases = "https://github.com/" + repository + "/releases"
 
     static func main() async {
         do {
@@ -46,11 +47,7 @@ enum NotchUpdate {
         config.httpAdditionalHeaders = ["User-Agent": "Notch-Updater"]
         let session = injected ?? URLSession(configuration: config, delegate: ReleaseRedirects(), delegateQueue: nil)
         defer { if injected == nil { session.invalidateAndCancel() } }
-        let url = URL(string: "https://api.github.com/repos/" + repository + "/releases/latest")!
-        let (metadata, response) = try await session.data(from: url)
-        try validate(response)
-        guard metadata.count <= 2_000_000 else { throw UpdateIssue("Unexpected release metadata") }
-        let release = try JSONDecoder().decode(GitHubRelease.self, from: metadata)
+        let release = try await latestRelease(session: session)
         guard let version = try release.newer(than: installed) else { return nil }
         let name = "Notch-" + version + ".zip"
         let archive = try release.asset(name, limit: SignedUpdate.limit)
@@ -63,10 +60,10 @@ enum NotchUpdate {
         try fm.createDirectory(at: temporary, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? fm.removeItem(at: temporary) }
         func download(_ asset: GitHubRelease.Asset) async throws -> URL {
-            let source = URL(string: "https://github.com/" + repository + "/releases/download/" + release.tag_name + "/" + asset.name)!
-            let (file, response) = try await session.download(from: source)
-            try validate(response)
-            guard try file.resourceValues(forKeys: [.fileSizeKey]).fileSize == asset.size else { throw UpdateIssue("Incomplete download") }
+            let source = URL(string: releases + "/download/" + release.tag_name + "/" + asset.name)!
+            let file = try await downloadFile(source, session: session, name: asset.name)
+            defer { try? fm.removeItem(at: file) }
+            guard try file.resourceValues(forKeys: [.fileSizeKey]).fileSize == asset.size else { throw UpdateIssue("Incomplete download of " + asset.name) }
             let destination = temporary.appendingPathComponent(asset.name)
             try fm.moveItem(at: file, to: destination)
             return destination
@@ -82,8 +79,62 @@ enum NotchUpdate {
         return version
     }
 
-    private static func validate(_ response: URLResponse) throws {
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw UpdateIssue("GitHub could not provide the release. Try again later.") }
+    // The small index is published with each stable release. Older releases and networks that
+    // cannot reach this asset can still use GitHub's original metadata endpoint.
+    private static func latestRelease(session: URLSession) async throws -> GitHubRelease {
+        func metadata(_ url: URL, name: String) async throws -> GitHubRelease {
+            let data: Data, response: URLResponse
+            do { (data, response) = try await session.data(from: url) }
+            catch let error as URLError { throw UpdateIssue("Could not reach " + name + ". " + error.localizedDescription) }
+            try validate(response, name: name)
+            guard data.count <= 2_000_000 else { throw UpdateIssue("Unexpected release metadata") }
+            do { return try JSONDecoder().decode(GitHubRelease.self, from: data) }
+            catch { throw UpdateIssue("Could not read " + name) }
+        }
+        let index = URL(string: releases + "/latest/download/Notch-update.json")!
+        do { return try await metadata(index, name: "the release index") }
+        catch {
+            try Task.checkCancellation()
+            let first = error.localizedDescription
+            let api = URL(string: "https://api.github.com/repos/" + repository + "/releases/latest")!
+            do { return try await metadata(api, name: "the release API") }
+            catch { throw UpdateIssue(first + " " + error.localizedDescription) }
+        }
+    }
+
+    private static func downloadFile(_ url: URL, session: URLSession, name: String) async throws -> URL {
+        var request = URLRequest(url: url)
+        for attempt in 0...1 {
+            do {
+                let (file, response) = try await session.download(for: request)
+                if attempt == 0, let http = response as? HTTPURLResponse, http.value(forHTTPHeaderField: "Retry-After") == nil,
+                   [408, 500, 502, 503, 504, 618].contains(http.statusCode) {
+                    try? fm.removeItem(at: file)
+                } else {
+                    do { try validate(response, name: name) }
+                    catch { try? fm.removeItem(at: file); throw error }
+                    return file
+                }
+            } catch let error as URLError {
+                guard attempt == 0, [.networkConnectionLost, .timedOut].contains(error.code) else {
+                    throw UpdateIssue("Could not download " + name + ". " + error.localizedDescription)
+                }
+            }
+            try Task.checkCancellation()
+            // The CDN redirect is time-limited. Request a fresh one for the same versioned asset.
+            request = URLRequest(url: url.appending(queryItems: [URLQueryItem(name: "retry", value: UUID().uuidString)]),
+                                 cachePolicy: .reloadIgnoringLocalCacheData)
+        }
+        throw UpdateIssue("Could not download " + name)
+    }
+
+    private static func validate(_ response: URLResponse, name: String) throws {
+        guard let http = response as? HTTPURLResponse else { throw UpdateIssue("No HTTP response for " + name + ".") }
+        guard http.statusCode != 200 else { return }
+        if http.statusCode == 429 || (http.statusCode == 403 && http.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0") {
+            throw UpdateIssue("GitHub rate-limited " + name + " (HTTP " + String(http.statusCode) + ").")
+        }
+        throw UpdateIssue("GitHub returned HTTP " + String(http.statusCode) + " for " + name + ".")
     }
 
     private static func run(_ executable: String, _ arguments: [String]) throws {

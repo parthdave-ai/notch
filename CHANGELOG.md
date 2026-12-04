@@ -3,6 +3,13 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.39 - 2026-12-04
+
+### Fixed
+
+- Notch checks a public release index for updates and can fall back to GitHub’s release API. A shared network reaching the API request limit can still download and verify the signed update.
+- Interrupted or expired update downloads get one fresh request. Settings identifies the failed request and offers Download for Mac when the in-app update fails.
+
 ## 0.10.38 - 2026-12-04
 
 ### Fixed

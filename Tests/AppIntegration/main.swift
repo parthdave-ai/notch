@@ -355,11 +355,26 @@ struct CheckFailure: Error, CustomStringConvertible {
                 }.count == Hotkeys.tools.count, "Every shortcut has an editable button")
             }
             if page == "System" {
-                guard let update = elements(in: window).first(where: { labels($0).contains("Check for updates") }),
-                      AXUIElementPerformAction(update, kAXPressAction as CFString) == .success else {
-                    throw CheckFailure("Cannot press Check for updates")
+                func pressUpdate() throws {
+                    guard let update = elements(in: window).first(where: { labels($0).contains("Check for updates") }),
+                          AXUIElementPerformAction(update, kAXPressAction as CFString) == .success else {
+                        throw CheckFailure("Cannot press Check for updates")
+                    }
                 }
-                try await waitFor("Update check did not finish") { elements(in: window).flatMap(labels).contains("You’re up to date") }
+                setenv("NOTCH_TEST_UPDATE_UNAVAILABLE", "1", 1)
+                defer { unsetenv("NOTCH_TEST_UPDATE_UNAVAILABLE") }
+                try pressUpdate()
+                try await waitFor("Failed update must offer the public Mac download") {
+                    let visible = elements(in: window).flatMap(labels)
+                    return visible.contains("Download for Mac") && visible.contains("GitHub returned HTTP 503 for the release index.")
+                }
+                unsetenv("NOTCH_TEST_UPDATE_UNAVAILABLE")
+                try pressUpdate()
+                try await waitFor("Update check did not finish") {
+                    let visible = elements(in: window).flatMap(labels)
+                    return visible.contains("You’re up to date") && !visible.contains("Download for Mac")
+                }
+                passed.append("Settings offers a manual download after failure and clears it after a successful retry")
                 passed.append("Settings checks for a release and shows the result beside the version")
                 let rows = elements(in: window)
                 for name in ["Automatic Updates", "Start at Login", "Sound Effects", "Incognito"] {

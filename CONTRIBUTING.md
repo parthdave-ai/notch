@@ -171,4 +171,4 @@ A contribution is published under the project's license, [MIT](LICENSE). There i
 
 ### Signing updates
 
-`release.sh` signs the versioned ZIP and includes its `.zip.sig` in the printed GitHub release command. Publish both versioned assets. The signing key is in the maintainer’s login Keychain under `local.notch.update-signing`. Keep a secure backup of that Keychain. A release machine with the same raw Ed25519 private key may use `NOTCH_UPDATE_SIGNING_KEY_FILE`. The signer checks it against `Resources/UpdatePublicKey.txt`.
+`release.sh` signs the versioned ZIP and includes its `.zip.sig` in the printed GitHub release command. Publish both versioned assets and the generated `Notch-update.json` index using the printed release command. The signing key is in the maintainer’s login Keychain under `local.notch.update-signing`. Keep a secure backup of that Keychain. A release machine with the same raw Ed25519 private key may use `NOTCH_UPDATE_SIGNING_KEY_FILE`. The signer checks it against `Resources/UpdatePublicKey.txt`.

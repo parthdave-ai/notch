@@ -116,6 +116,14 @@ codesign --verify --strict "$unpacked" || die "the app in $ZIP does not verify"
   die "the app in $ZIP is not version $VERSION"
 
 (cd "$downloads" && shasum -a 256 "$NAME-$VERSION.dmg" "$NAME-$VERSION.zip") > "$SUMS"
+# A public index lets the updater discover the signed ZIP without consuming GitHub's REST quota.
+zip_hash=$(awk -v name="$NAME-$VERSION.zip" '$2 == name {print $1}' "$SUMS")
+cat > "$downloads/Notch-update.json" <<EOF
+{"tag_name":"$TAG","draft":false,"prerelease":false,"assets":[
+  {"name":"$NAME-$VERSION.zip","size":$(stat -f %z "$ZIP"),"digest":"sha256:$zip_hash"},
+  {"name":"$NAME-$VERSION.zip.sig","size":$(stat -f %z "$ZIP.sig")}
+]}
+EOF
 # The same two files under names without the version: releases/latest/download/Notch.dmg always leads to the newest.
 cp "$DMG" "$downloads/$NAME.dmg"
 cp "$ZIP" "$downloads/$NAME.zip"
@@ -163,4 +171,4 @@ cat "$SUMS"
 echo
 echo "release: $NAME $VERSION (build $BUILD) is in dist/. Check it, then publish by hand:"
 echo "  git push origin $TAG"
-echo "  gh release create $TAG \"$DMG\" \"$ZIP\" \"$ZIP.sig\" \"dist/$NAME.dmg\" \"dist/$NAME.zip\" \"$SUMS\" --title \"$NAME $VERSION\" --notes-file \"$NOTES\""
+echo "  gh release create $TAG \"$DMG\" \"$ZIP\" \"$ZIP.sig\" \"dist/$NAME.dmg\" \"dist/$NAME.zip\" \"$SUMS\" \"dist/Notch-update.json\" --title \"$NAME $VERSION\" --notes-file \"$NOTES\""

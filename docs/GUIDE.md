@@ -105,7 +105,7 @@ On first launch, a card under the notch introduces the panel and offers START AT
 
 **About the signature.** This release uses an ad hoc signature and has no Apple notarization ticket. To check the installed bundle’s integrity, run `codesign --verify --strict /Applications/Notch.app`. A successful check exits silently. Download a fresh copy from the [GitHub releases](https://github.com/parthdave-ai/notch/releases) if verification fails.
 
-**Updates.** From 0.10.30, open **Settings → System → Check for Updates**. Notch compares your installed version with the latest stable release on GitHub. Automatic Updates checks daily, verifies the signed download and restarts an installed copy when capture, dictation and file work are idle. Turn that switch off to check manually and use **Install and Restart** when convenient. Earlier copies receive this feature through the usual installer.
+**Updates.** From 0.10.30, open **Settings → System → Check for Updates**. Notch compares your installed version with the latest stable release on GitHub. Automatic Updates checks daily, verifies the signed download and restarts an installed copy when capture, dictation and file work are idle. Turn that switch off to check manually and use **Install and Restart** when convenient. Earlier copies receive this feature through the usual installer. From 0.10.39, Settings offers **Download for Mac** if an update fails. Open the disk image, quit Notch, and drag the app into Applications to replace your copy.
 
 ## Build from source
 

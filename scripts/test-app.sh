@@ -9,8 +9,18 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 cp Resources/UpdatePublicKey.txt "$app/Contents/Resources/"
 # Exercise the Settings button against a predictable offline helper in the test bundle.
-printf '%s\n' '#include <stdio.h>' 'int main(void) { puts("current"); return 0; }' |
-    xcrun clang -x c - -o "$app/Contents/MacOS/NotchUpdate"
+xcrun clang -x c - -o "$app/Contents/MacOS/NotchUpdate" <<'C'
+#include <stdio.h>
+#include <stdlib.h>
+int main(void) {
+    if (getenv("NOTCH_TEST_UPDATE_UNAVAILABLE")) {
+        puts("GitHub returned HTTP 503 for the release index.");
+        return 1;
+    }
+    puts("current");
+    return 0;
+}
+C
 codesign --force --sign - --identifier local.notch.integration.update "$app/Contents/MacOS/NotchUpdate"
 cp Resources/PreviewCoast.jpg Resources/AppIcon.icns "$app/Contents/Resources/"
 info="$app/Contents/Info.plist"

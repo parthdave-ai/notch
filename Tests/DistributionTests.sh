@@ -200,6 +200,14 @@ CONSUME_BUILD="$tmp/installed-build.app" ./release.sh
 test ! -e Notch.app
 test -d "$tmp/installed-build.app"
 test -s "dist/Notch-$version.zip.sig"
+index=dist/Notch-update.json
+test "$(plutil -extract tag_name raw "$index")" = "v$version"
+test "$(plutil -extract assets.0.name raw "$index")" = "Notch-$version.zip"
+test "$(plutil -extract assets.0.size raw "$index")" = "$(stat -f %z "dist/Notch-$version.zip")"
+test "$(plutil -extract assets.0.digest raw "$index")" = "sha256:$(shasum -a 256 "dist/Notch-$version.zip" | cut -d ' ' -f1)"
+test "$(plutil -extract assets.1.name raw "$index")" = "Notch-$version.zip.sig"
+test "$(plutil -extract assets.1.size raw "$index")" = "$(stat -f %z "dist/Notch-$version.zip.sig")"
+echo 'PASS public release index names the signed ZIP and matches its size and digest'
 cmp "dist/Notch-$version.zip" dist/Notch.zip
 cmp "dist/Notch-$version.dmg" dist/Notch.dmg
 (cd dist && shasum -c "Notch-$version.sha256")

@@ -9,6 +9,7 @@
     <key>CFBundleIdentifier</key><string>local.notch</string>
     <key>CFBundleExecutable</key><string>Notch</string>
     <key>CFBundlePackageType</key><string>APPL</string>
+    <key>NotchDownloadURL</key><string>https://github.com/parthdave-ai/notch/releases/latest/download/Notch.dmg</string>
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
     <key>LSUIElement</key><true/>
