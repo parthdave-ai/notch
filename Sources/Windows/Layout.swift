@@ -156,36 +156,45 @@ enum SwipeMath {
     }
 }
 
-/// Two upward stages, measured using physical scroll samples. A short flick fills the desktop.
+/// An uninterrupted upward stroke fills the desktop. Fingers can rest and push again without lifting.
 struct FullScreenSwipe {
     private let startsFilled: Bool
     init(startsFilled: Bool = false) { self.startsFilled = startsFilled }
-    private var upwardSamples = 0
+
+    private static let pause = 0.12
+    private static let jitter: CGFloat = 2
     private var lastMotion = 0.0
-    private var continued: CGFloat = 0
-    private var resumed = false
+    private var lastTravel = 0.0
+    private var drift = CGPoint.zero
+    private var secondPush: CGFloat?
 
     mutating func destination(_ candidate: Place?, current: Place?, dx: CGFloat, dy: CGFloat, time: Double) -> Place? {
-        guard candidate == .fill else {
-            continued = 0
-            resumed = false
-            return candidate
-        }
+        guard candidate == .fill else { return candidate }
         if startsFilled || current == .full { return .full }
         guard current == .fill else {
-            upwardSamples = 0
             lastMotion = time
-            continued = 0
-            resumed = false
+            lastTravel = time
+            drift = .zero
+            secondPush = nil
             return .fill
         }
         guard dx != 0 || dy != 0 else { return .fill }
-        // Discard the overshoot of the first flick when motion resumes after a brief hold.
-        if !resumed, time - lastMotion >= 0.06 { continued = 0; resumed = true }
-        lastMotion = time
-        upwardSamples = dy < 0 ? upwardSamples + 1 : 0
-        continued = max(0, continued - dy)
-        let distance = resumed ? SwipeMath.reach * 0.9 : SwipeMath.reach
-        return dy < 0 && continued >= distance && (resumed || upwardSamples >= 2) ? .full : .fill
+        if secondPush == nil {
+            // Some trackpads report silence during a pause. Others report tiny movements around
+            // the resting point. Count only fresh upward travel after either kind of pause.
+            let silent = time - lastMotion >= Self.pause
+            let settled = time - lastTravel >= Self.pause && dy < -Self.jitter
+            lastMotion = time
+            drift.x += dx
+            drift.y += dy
+            if hypot(drift.x, drift.y) > Self.jitter {
+                lastTravel = time
+                drift = .zero
+            }
+            guard dy < 0 && (silent || settled) else { return .fill }
+        }
+        let travel = max(0, (secondPush ?? 0) - dy)
+        secondPush = travel
+        return travel >= SwipeMath.reach * 0.9 ? .full : .fill
     }
 }

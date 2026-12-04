@@ -207,14 +207,16 @@ function windows() {
     await wait(ms * .4);
     // 3. Show the selected destination.
     const first = p.id === 'full' ? P.fill : p;
-    stepTo(3, ms * .6 + 700 * k + (p.id === 'full' ? 1580 * k : 0));
+    stepTo(3, ms * .6 + 700 * k + (p.id === 'full' ? 1980 * k : 0));
     preview(first);
     await wait(ms * .6 + (p.id === 'full' ? 0 : 700 * k));
-    if (p.id === 'full') {   // Fill lands during the same gesture before the further push selects full screen.
+    if (p.id === 'full') {
       const push = 460 * k;
-      go(travel(p, 2), push);
       await land(first, wait);
       landingClick();
+      await wait(400 * k);
+      go(travel(p, 2), push);
+      await wait(push * .45);
       preview(p);
       await wait(push * .55 + 760 * k);
     }

@@ -43,7 +43,7 @@ struct SnapGuide: View {
                                     filledDuringSwipe: {
                                         touchHaptic?.confirm()
                                         placed = .fill
-                                        message = "Continue up for full screen"
+                                        message = "Swipe up again for full screen"
                                     }, started: beginPractice,
                                     moved: updatePractice, finished: finishPractice, cancelled: cancelPractice)
                         .frame(width: proxy.size.width, height: proxy.size.height)
@@ -158,7 +158,7 @@ struct SnapGuide: View {
                 }
                 try await Task.sleep(for: .milliseconds(650))
                 if target == .full {
-                    message = "Keep pushing up to enter full screen"
+                    message = "Pause, then push up again"
                     try await Task.sleep(for: .milliseconds(330))
                     withAnimation(motion) { fingers = contacts(0.32, gap: 0.12); candidate = .full }
                     try await Task.sleep(for: .milliseconds(550))
@@ -204,7 +204,7 @@ extension Place {
         case .lowLeft: "Swipe down and left, then lift."
         case .lowRight: "Swipe down and right, then lift."
         case .fill: "Swipe up with two fingers to fill the desktop."
-        case .full: "Swipe up to fill the desktop. Continue upward to enter full screen, or swipe up again on the filled window’s title bar."
+        case .full: "Swipe up once to fill the desktop. Swipe up again to enter full screen. You can keep both fingers down and pause between pushes."
         case .minimize: "Swipe down, then lift."
         case .close: "Pinch two fingers inward, then lift."
         }

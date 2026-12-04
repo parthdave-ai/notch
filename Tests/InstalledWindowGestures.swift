@@ -85,9 +85,20 @@ struct GestureFailure: LocalizedError {
     scroll(.ended, at: point)
     try await reset()
 
+    let room = screen.visibleFrame
+    let half = floor(room.width / 2)
+    let rightTile = CGRect(x: room.minX + half, y: room.minY, width: room.width - half, height: room.height)
+    window.setFrame(rightTile, display: true)
+    try await Task.sleep(for: .milliseconds(200))
     point = titlePoint()
     try startUp(at: point)
-    try await Task.sleep(for: .milliseconds(65))
+    try await Task.sleep(for: .milliseconds(12))
+    scroll(.changed, dy: -20, at: point)
+    try await Task.sleep(for: .milliseconds(12))
+    scroll(.changed, dy: -16, at: point)
+    try await Task.sleep(for: .milliseconds(250))
+    guard filled() else { throw GestureFailure("The right tile must stay desktop-filled while fingers rest between pushes.") }
+    print("PASS The first stroke from a half-width window keeps the desktop visible while fingers rest")
     scroll(.changed, dy: -11, at: point)
     try await Task.sleep(for: .milliseconds(18))
     scroll(.changed, dy: -13, at: point)
@@ -96,12 +107,10 @@ struct GestureFailure: LocalizedError {
     try await reset()
 
     // Two tiled windows of the same application. The left one owns keyboard focus when the right one is swiped.
-    let room = screen.visibleFrame
     let left = NSWindow(contentRect: original, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     left.isReleasedWhenClosed = false
     defer { left.close() }
-    let half = floor(room.width / 2)
-    window.setFrame(CGRect(x: room.minX + half, y: room.minY, width: room.width - half, height: room.height), display: true)
+    window.setFrame(rightTile, display: true)
     left.setFrame(CGRect(x: room.minX, y: room.minY, width: half, height: room.height), display: true)
     left.makeKeyAndOrderFront(nil)
     try await Task.sleep(for: .milliseconds(250))
@@ -113,7 +122,7 @@ struct GestureFailure: LocalizedError {
     scroll(.ended, at: point)
     try await reset()
 
-    window.setFrame(CGRect(x: room.minX + half, y: room.minY, width: room.width - half, height: room.height), display: true)
+    window.setFrame(rightTile, display: true)
     left.makeKeyAndOrderFront(nil)
     try await Task.sleep(for: .milliseconds(300))
     point = titlePoint()
@@ -122,12 +131,22 @@ struct GestureFailure: LocalizedError {
     scroll(.changed, dy: -11, at: point)
     try await Task.sleep(for: .milliseconds(8))
     scroll(.changed, dy: -13, at: point)
-    try await waitFor("One fast continuous upward swipe takes the right tile into its own full-screen Space") { window.styleMask.contains(.fullScreen) }
+    for _ in 0..<14 {
+        try await Task.sleep(for: .milliseconds(12))
+        scroll(.changed, dy: -12, at: point)
+    }
+    scroll(.ended, at: point)
+    try await Task.sleep(for: .milliseconds(850))
+    guard filled() else { throw GestureFailure("A single long, fast swipe on the right half must leave the window on the desktop.") }
+    print("PASS A single long, fast swipe fills the right tile and preserves the desktop work area")
+    point = titlePoint()
+    try startUp(at: point)
+    try await waitFor("The second swipe on that filled tile enters the green-button Space") { window.styleMask.contains(.fullScreen) }
     scroll(.ended, at: point)
     try await reset()
     left.orderOut(nil)
 
-    window.setFrame(CGRect(x: room.minX + half, y: room.minY, width: room.width - half, height: room.height), display: true)
+    window.setFrame(rightTile, display: true)
     let neighbor = Process()
     let program = URL(filePath: CommandLine.arguments[0]).standardizedFileURL
     neighbor.executableURL = program.pathExtension == "swift" ? URL(filePath: "/usr/bin/swift") : program

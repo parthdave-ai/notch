@@ -327,16 +327,16 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
     #expect(SwipeMath.pinchPlace(squeeze: -0.38, current: nil) == .close)
     #expect(SwipeMath.pinchPlace(squeeze: -0.20, current: .close) == .close)
 }
-@Test func continuedUpwardTravelSelectsNativeFullScreenWithoutLiftingOrPausing() {
+@Test func oneUninterruptedUpwardStrokeKeepsTheWindowOnTheDesktop() {
     var gesture = FullScreenSwipe()
     var place = gesture.destination(.fill, current: nil, dx: 0, dy: -36, time: 2)
     #expect(place == .fill)
     for step in 1...8 {
         place = gesture.destination(.fill, current: place, dx: 0, dy: -8, time: 2 + Double(step) * 0.02)
-        #expect(place == (step < 3 ? .fill : .full))
+        #expect(place == .fill)
     }
-    #expect(gesture.destination(.fill, current: place, dx: 0, dy: 1, time: 2.17) == .full)
-    #expect(gesture.destination(.left, current: .full, dx: -30, dy: 3, time: 2.18) == .left)
+    #expect(gesture.destination(.fill, current: place, dx: 0, dy: 1, time: 2.17) == .fill)
+    #expect(gesture.destination(.left, current: place, dx: -30, dy: 3, time: 2.18) == .left)
     #expect(gesture.destination(.fill, current: .left, dx: 0, dy: -30, time: 2.19) == .fill)
 }
 
@@ -399,12 +399,12 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
 @Test func secondShortUpwardPushAndAlreadyFilledDesktopEnterNativeFullScreen() {
     var gesture = FullScreenSwipe()
     #expect(gesture.destination(.fill, current: nil, dx: 0, dy: -23, time: 1) == .fill)
-    #expect(gesture.destination(.fill, current: .fill, dx: 0, dy: -11, time: 1.065) == .fill)
-    #expect(gesture.destination(.fill, current: .fill, dx: 0, dy: -13, time: 1.083) == .full)
+    #expect(gesture.destination(.fill, current: .fill, dx: 0, dy: -11, time: 1.165) == .fill)
+    #expect(gesture.destination(.fill, current: .fill, dx: 0, dy: -13, time: 1.183) == .full)
     var sparse = FullScreenSwipe()
     #expect(sparse.destination(.fill, current: nil, dx: 0, dy: -24, time: 1) == .fill)
     #expect(sparse.destination(.fill, current: .fill, dx: 0, dy: -10, time: 1.08) == .fill)
-    #expect(sparse.destination(.fill, current: .fill, dx: 0, dy: -10, time: 1.16) == .full)
+    #expect(sparse.destination(.fill, current: .fill, dx: 0, dy: -10, time: 1.16) == .fill)
     var already = FullScreenSwipe(startsFilled: true)
     #expect(already.destination(.fill, current: nil, dx: 0, dy: -23, time: 2) == .full)
     #expect(already.destination(.minimize, current: nil, dx: 0, dy: 23, time: 2) == .minimize)
@@ -433,10 +433,20 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
     #expect(SwipeContinuation.direction(CGPoint(x: 25, y: 0), fromFill: true) == .pass)
 }
 
-@Test func aFastContinuousPushPromotesFillBeforeLift() {
+@Test func aFastFirstSwipeStaysOnTheDesktopUntilANewPush() {
     var gesture = FullScreenSwipe()
     var place = gesture.destination(.fill, current: nil, dx: 0, dy: -23, time: 4)
     place = gesture.destination(.fill, current: place, dx: 0, dy: -11, time: 4.008)
     #expect(place == .fill)
-    #expect(gesture.destination(.fill, current: place, dx: 0, dy: -13, time: 4.016) == .full)
+    #expect(gesture.destination(.fill, current: place, dx: 0, dy: -13, time: 4.016) == .fill)
+    for i in 1...40 {
+        #expect(gesture.destination(.fill, current: place, dx: 0, dy: -10, time: 4.016 + Double(i) * 0.008) == .fill)
+    }
+    // Fingers can settle without lifting. Tiny back-and-forth movement is common during the pause.
+    for i in 1...20 {
+        let nudge: CGFloat = i.isMultiple(of: 2) ? 1 : -1
+        #expect(gesture.destination(.fill, current: place, dx: nudge, dy: -nudge, time: 4.336 + Double(i) * 0.01) == .fill)
+    }
+    #expect(gesture.destination(.fill, current: place, dx: 0, dy: -10, time: 4.55) == .fill)
+    #expect(gesture.destination(.fill, current: place, dx: 0, dy: -11, time: 4.56) == .full)
 }

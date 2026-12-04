@@ -32,7 +32,7 @@ struct CheckFailure: Error, CustomStringConvertible {
             var failures: [String] = []
             let cases: [(String, () async throws -> Void)] = [
                 ("Controllers", runHeadless), ("Settings and selection", checkFocus),
-                ("Dictation startup", checkDictationStartup), ("Snap corners", checkSnapCorners), ("Continuous full-screen swipe", checkFullScreenSwipe),
+                ("Dictation startup", checkDictationStartup), ("Snap corners", checkSnapCorners), ("Two-stage full-screen swipe", checkFullScreenSwipe),
                 ("Clipboard", checkClipboard), ("Speech recognition", checkSpeech), ("Recording and compression", checkRecording),
                 ("Text recognition", checkOCR)
             ]
@@ -514,23 +514,24 @@ struct CheckFailure: Error, CustomStringConvertible {
             travel = SwipeMath.advance(travel, dx: 0, dy: dy)
             pick = tracker.destination(SwipeMath.place(for: travel, current: pick), current: pick,
                                        dx: 0, dy: dy, time: Double(step) * 0.02)
-            if step == 0 { try check(pick == .fill, "The first upward push selects desktop fill") }
+            try check(pick == .fill, "The entire first upward swipe stays on the desktop")
         }
-        guard let pick, pick == .full else { throw CheckFailure("Continuing the same swipe did not select full screen") }
+        let second = tracker.destination(.fill, current: pick, dx: 0, dy: -23, time: 0.35)
+        guard second == .full else { throw CheckFailure("A second upward push after the pause did not select full screen") }
         let center = NotificationCenter.default
         let entered = OSAllocatedUnfairLock(initialState: false), exited = OSAllocatedUnfairLock(initialState: false)
         let entry = center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: win, queue: .main) { _ in entered.withLock { $0 = true } }
         let exit = center.addObserver(forName: NSWindow.didExitFullScreenNotification, object: win, queue: .main) { _ in exited.withLock { $0 = true } }
         defer { center.removeObserver(entry); center.removeObserver(exit) }
         if AXIsProcessTrusted() {
-            Windows.send(target, to: pick, pointer: pointer, room: room, lifted: CACurrentMediaTime())
+            Windows.send(target, to: .full, pointer: pointer, room: room, lifted: CACurrentMediaTime())
         } else {
             // macOS lets an untrusted test bundle read its own AX window but rejects actions on it.
             passed.append("SKIP Accessibility full-screen command — test bundle lacks Accessibility permission")
             win.toggleFullScreen(nil)
         }
         try await waitFor("macOS did not take the test window into full screen") { entered.withLock { $0 } }
-        try check(win.styleMask.contains(.fullScreen), "Continuing one upward swipe enters a native macOS full-screen Space")
+        try check(win.styleMask.contains(.fullScreen), "The second upward push enters a native macOS full-screen Space")
         win.toggleFullScreen(nil)
         try await waitFor("macOS did not restore the test window") { exited.withLock { $0 } }
     }

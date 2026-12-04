@@ -4,8 +4,7 @@ import AppKit
 /// left or right for that half of the screen, up to fill it, down to minimise, diagonally for a quarter.
 /// Up fills the desktop immediately. A second upward push enters a native full-screen Space.
 /// Lifting commits the other desktop placements.
-/// Continuing upward past "fill" asks for the Mac's own full screen, and pinching the fingers
-/// together on a title bar closes the window.
+/// Pinching the fingers together on a title bar closes the window.
 enum Swipe {
     static var say: (String) -> Void = { _ in }
 

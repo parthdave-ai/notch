@@ -121,6 +121,10 @@ import Testing
     #expect(session.scroll(.began, upward: 36, at: 1))
     #expect(session.preview == .fill && session.earlyFills == 1 && session.placements.isEmpty)
     for n in 1...8 { #expect(session.scroll(.changed, upward: 8, at: 1 + 0.025 * Double(n))) }
+    #expect(session.preview == .fill && session.earlyFills == 1 && session.placements.isEmpty)
+    #expect(session.scroll(.changed, upward: 0, at: 1.35))
+    #expect(session.placements.isEmpty)
+    #expect(session.scroll(.changed, upward: 20, at: 1.4))
     #expect(session.placements == [.full])
     #expect(session.scroll(.changed, upward: -25, at: 5))
     #expect(session.scroll(.ended, upward: 0, at: 6))

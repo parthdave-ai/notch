@@ -3,6 +3,11 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.44 - 2026-12-04
+
+- From a half-width or smaller window, one two-finger swipe up fills the desktop work area and keeps the menu bar and Dock available. A second swipe enters the same native full-screen Space as the green window button. You can also leave both fingers down, pause, and push up again.
+- The Window Snapping practice guide and website demo show both strokes.
+
 ## 0.10.43 - 2026-12-04
 
 - Dictate prepares its input queue while idle and starts the microphone on the shortcut. On a cold start, capture can begin while Apple Speech gets ready. The listening indicator follows the first audio buffer. Apple Dictation prefers the on-device dictation engine for earlier live words and can fall back to SpeechTranscriber.
