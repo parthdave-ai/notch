@@ -38,7 +38,11 @@ struct SnapGuide: View {
                     PracticeDesktop(placed: placed, candidate: candidate, practicing: practicing)
                     PracticeSurface(titleBar: placed == .close || placed == .minimize ? .zero :
                                         CGRect(x: sample.minX, y: sample.minY, width: sample.width, height: PracticeDesktop.titleHeight),
-                                    initiallyArmed: initiallyArmed, started: beginPractice,
+                                    initiallyArmed: initiallyArmed, desktopFilled: placed == .fill,
+                                    filledDuringSwipe: {
+                                        placed = .fill
+                                        message = "Continue up for full screen"
+                                    }, started: beginPractice,
                                     moved: updatePractice, finished: finishPractice, cancelled: cancelPractice)
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .id(inputID).accessibilityHidden(true)
@@ -145,6 +149,7 @@ struct SnapGuide: View {
                 withAnimation(motion) {
                     fingers = contacts(target == .full ? 0.13 : 0.27, gap: target == .close ? 0.065 : 0.12)
                     candidate = target == .full ? .fill : target
+                    if target == .fill || target == .full { placed = .fill }
                 }
                 try await Task.sleep(for: .milliseconds(650))
                 if target == .full {
@@ -193,8 +198,8 @@ extension Place {
         case .topRight: "Swipe up and right, then lift."
         case .lowLeft: "Swipe down and left, then lift."
         case .lowRight: "Swipe down and right, then lift."
-        case .fill: "Swipe up, then lift."
-        case .full: "Swipe up to Fill. Keep pushing up with the same fingers to enter full screen when the outline turns green."
+        case .fill: "Swipe up with two fingers to fill the desktop."
+        case .full: "Swipe up to fill the desktop. Continue upward to enter full screen, or swipe up again on the filled window’s title bar."
         case .minimize: "Swipe down, then lift."
         case .close: "Pinch two fingers inward, then lift."
         }

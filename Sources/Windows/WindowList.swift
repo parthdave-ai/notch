@@ -5,36 +5,45 @@ import Foundation
 struct Target {
     let app: pid_t
     let number: CGWindowID
-    let frame: CGRect
+    var frame: CGRect
     let fullScreen: Bool
     var followingEntry = false
+    var followingFill = false
+    var desktopFilled = false
+
+    func fills(_ room: CGRect) -> Bool {
+        !fullScreen && !room.isEmpty && abs(frame.minX - room.minX) <= 2 && abs(frame.maxX - room.maxX) <= 2
+            && abs(frame.minY - room.minY) <= 2 && abs(frame.maxY - room.maxY) <= 2
+    }
 
     /// An app may stack windows with identical bounds. A readable, different window number rules it out.
     func matches(number other: CGWindowID?, frame candidate: @autoclosure () -> CGRect?) -> Bool {
         if let other { return number == other }
-        guard !followingEntry, let candidate = candidate() else { return false }
+        guard !followingEntry, !followingFill, let candidate = candidate() else { return false }
         return abs(frame.minX - candidate.minX) <= 8 && abs(frame.minY - candidate.minY) <= 8
             && abs(frame.width - candidate.width) <= 8 && abs(frame.height - candidate.height) <= 8
     }
 }
 
-/// One sideways follow-up at the spot where this window was sent into native full screen.
-struct FullScreenEntry {
+/// A brief follow-up at the title-bar position that initiated a desktop fill or native entry.
+struct SwipeContinuation {
     let window: Target
     let point: CGPoint
     let since: Double
+    var fromFill = false
 
     func target(at start: CGPoint, now: Double, frontApp: pid_t?) -> Target? {
         guard (0...1.5).contains(now - since), hypot(start.x - point.x, start.y - point.y) <= 3,
               frontApp == window.app else { return nil }
-        return Target(app: window.app, number: window.number, frame: window.frame, fullScreen: true, followingEntry: true)
+        return Target(app: window.app, number: window.number, frame: window.frame, fullScreen: !fromFill, followingEntry: !fromFill, followingFill: fromFill)
     }
 
-    enum Direction { case undecided, horizontal, pass }
-    static func direction(_ travel: CGPoint) -> Direction {
+    enum Direction { case undecided, accept, pass }
+    static func direction(_ travel: CGPoint, fromFill: Bool = false) -> Direction {
         switch SwipeMath.place(for: travel, current: nil) {
         case nil: return .undecided
-        case .left, .right: return .horizontal
+        case .left, .right: return fromFill ? .pass : .accept
+        case .fill: return fromFill ? .accept : .pass
         default: return .pass
         }
     }
@@ -68,7 +77,7 @@ enum WindowList {
     }
 
     /// Finds the frontmost snap candidate at the start of the gesture. Accessibility verifies the window afterward.
-    static func target(at point: CGPoint, on screen: CGRect, fullScreen: Bool, in list: [Entry], ownApp: pid_t, cursorLevel: Int) -> Target? {
+    static func target(at point: CGPoint, on screen: CGRect, fullScreen: Bool, in list: [Entry], ownApp: pid_t, cursorLevel: Int, continuingFill: Target? = nil) -> Target? {
         guard screen.contains(point) else { return nil }
         let windows = list.lazy.filter { $0.seen && $0.layer < cursorLevel }
         let hit = windows.first { entry in
@@ -98,9 +107,9 @@ enum WindowList {
             return Target(app: main.app, number: main.number, frame: main.frame, fullScreen: true)
         }
 
-        guard let hit, hit.app != ownApp, hit.layer == 0,
-              TitleBar.isCandidateWindow(frame: hit.frame, owner: hit.owner),
-              TitleBar.isInTopBand(point, of: hit.frame) else { return nil }
-        return Target(app: hit.app, number: hit.number, frame: hit.frame, fullScreen: false)
+        guard let hit, hit.app != ownApp, hit.layer == 0, TitleBar.isCandidateWindow(frame: hit.frame, owner: hit.owner) else { return nil }
+        let outsideBar = !TitleBar.isInTopBand(point, of: hit.frame)
+        if outsideBar, continuingFill?.app != hit.app || continuingFill?.number != hit.number { return nil }
+        return Target(app: hit.app, number: hit.number, frame: hit.frame, fullScreen: false, followingFill: outsideBar)
     }
 }

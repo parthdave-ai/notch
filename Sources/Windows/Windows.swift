@@ -59,7 +59,7 @@ enum Windows {
             AXUIElementSetMessagingTimeout(app, limit)
             func resolve() {
                 guard request.current else { return }
-                if target.followingEntry, NSWorkspace.shared.frontmostApplication?.processIdentifier != target.app { return }
+                if target.followingEntry || target.followingFill, NSWorkspace.shared.frontmostApplication?.processIdentifier != target.app { return }
                 var list: CFTypeRef?
                 let asked = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &list)
                 let windows = (asked == .success ? (list as? [AXUIElement]) : nil) ?? []
@@ -81,7 +81,7 @@ enum Windows {
                 if !target.followingEntry, let change = changing[request.id], CACurrentMediaTime() - change.since < 3 {
                     settle(job, change) { settledJob, _ in go(settledJob, fresh: !change.full) }
                 } else {
-                    if target.followingEntry, NSWorkspace.shared.frontmostApplication?.processIdentifier != target.app { return }
+                    if target.followingEntry || target.followingFill, NSWorkspace.shared.frontmostApplication?.processIdentifier != target.app { return }
                     go(job, knownFull: full, duringEntry: target.followingEntry)
                 }
             }
@@ -93,7 +93,16 @@ enum Windows {
     /// or failing that the one with its frame. Accepts both `AXStandardWindow` and `AXFullScreenWindow` (which macOS
     /// sets while an AppKit window is in native full screen).
     private static func find(_ target: Target, among windows: [AXUIElement], of app: AXUIElement) -> (AXUIElement, Bool)? {
-        guard let match = target.window(in: app, among: windows, limit: limit) else { return nil }
+        var match = target.window(in: app, among: windows, limit: limit)
+        if match == nil, let live = WindowList.read().first(where: { $0.app == target.app && $0.number == target.number }),
+           live.frame != target.frame {
+            // Desktop fill can move the window before the second push. Apps without AX window IDs
+            // still have to match the current, unambiguous frame of the original WindowServer window.
+            var moved = target
+            moved.frame = live.frame
+            match = moved.window(in: app, among: windows, limit: limit)
+        }
+        guard let match else { return nil }
         let facts = match.values([kAXRoleAttribute, kAXSubroleAttribute, "AXFullScreen", kAXModalAttribute, "AXSheets"])
         let subrole = facts[1] as? String
         let full = (facts[2] as? Bool) == true || subrole == "AXFullScreenWindow"
@@ -256,17 +265,29 @@ enum Windows {
     /// Into the Mac's own full screen. Said under the notch only if the window refuses, or never gets there.
     private static func enter(_ job: Job) {
         let away = job.window.frame
-        guard job.current else { return }
-        var asked = job.window.set("AXFullScreen", kCFBooleanTrue)
-        if asked != .success, asked != .cannotComplete,
-           let button = job.window.element(kAXFullScreenButtonAttribute, limit: limit) {
-            guard job.current else { return }
-            asked = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        func setFullScreen(_ live: Job) {
+            guard live.current else { return }
+            let asked = live.window.set("AXFullScreen", kCFBooleanTrue)
+            guard asked == .success || asked == .cannotComplete else {
+                return tell("NO FULL SCREEN", "a window would not go full screen", code: asked)
+            }
+            settle(live, (CACurrentMediaTime(), true, away)) { _, done in
+                if done { sound(.full) }
+                else { tell("NO FULL SCREEN", "a window did not reach full screen in time") }
+            }
         }
-        guard asked == .success || asked == .cannotComplete else { return tell("NO FULL SCREEN", "a window would not go full screen", code: asked) }
-        settle(job, (CACurrentMediaTime(), true, away)) { _, done in
-            guard done else { return tell("NO FULL SCREEN", "a window did not reach full screen in time") }
-            sound(job.place)
+        // AppKit and browser windows may expose the green control under either attribute.
+        // A zoom-only button cannot create a native Space.
+        var button = job.window.element(kAXFullScreenButtonAttribute, limit: limit)
+        if button == nil, let zoom = job.window.element(kAXZoomButtonAttribute, limit: limit),
+           zoom.string(kAXSubroleAttribute) == kAXFullScreenButtonSubrole { button = zoom }
+        guard let button else { return setFullScreen(job) }
+        guard job.current else { return }
+        let pressed = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        guard pressed == .success || pressed == .cannotComplete else { return setFullScreen(job) }
+        settle(job, (CACurrentMediaTime(), true, away)) { live, done in
+            if done { sound(.full) }
+            else { setFullScreen(live) }   // Setting true is safe even if a slow button press just landed.
         }
     }
 

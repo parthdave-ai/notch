@@ -3,6 +3,13 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.40 - 2026-12-04
+
+### Fixed
+
+- Two fingers up fills the desktop as you swipe. Continuing upward with the same fingers enters a native macOS full-screen Space. Swiping up on an already-filled title bar also enters full screen.
+- A quick second upward swipe at the original pointer position continues the fill on the same foreground window. Downward swipes still minimise and inward pinches still close.
+
 ## 0.10.39 - 2026-12-04
 
 ### Fixed

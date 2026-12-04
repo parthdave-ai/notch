@@ -9,10 +9,10 @@ import AppKit
 enum Bars {
     private static let queue = DispatchQueue(label: "notch.bars", qos: .userInteractive)
     private static let timeout: Float = 0.18
-    private static var entry: FullScreenEntry?   // only touched on queue
+    private static var entry: SwipeContinuation?   // only touched on queue
 
-    static func remember(_ target: Target, at point: CGPoint, since: Double) {
-        queue.async { entry = FullScreenEntry(window: target, point: point, since: since) }
+    static func remember(_ target: Target, at point: CGPoint, since: Double, fromFill: Bool = false) {
+        queue.async { entry = SwipeContinuation(window: target, point: point, since: since, fromFill: fromFill) }
     }
 
     static func forgetEntry() { queue.async { entry = nil } }
@@ -30,18 +30,18 @@ enum Bars {
                   window.bool("AXFullScreen") != true else { return }
             for name in [kAXFullScreenButtonAttribute, kAXZoomButtonAttribute] {
                 if let button = window.element(name, limit: timeout), button.frame?.contains(point) == true {
-                    entry = FullScreenEntry(window: target, point: point, since: since)
+                    entry = SwipeContinuation(window: target, point: point, since: since)
                     return
                 }
             }
         }
     }
 
-    private static func candidate(at point: CGPoint) -> Target? {
+    private static func candidate(at point: CGPoint, continuingFill: Target? = nil) -> Target? {
         var display = CGDirectDisplayID(0), found = UInt32(0)
         if CGGetDisplaysWithPoint(point, 1, &display, &found) != .success || found == 0 { display = CGMainDisplayID() }
         return WindowList.target(at: point, on: CGDisplayBounds(display), fullScreen: Spaces.fullScreen(on: display),
-                                 in: WindowList.read(), ownApp: getpid(), cursorLevel: Int(CGWindowLevelForKey(.cursorWindow)))
+                                 in: WindowList.read(), ownApp: getpid(), cursorLevel: Int(CGWindowLevelForKey(.cursorWindow)), continuingFill: continuingFill)
     }
 
     static func ask(at point: CGPoint, scroll: Bool, answer: @escaping (Target?) -> Void) {
@@ -51,15 +51,19 @@ enum Bars {
             guard CACurrentMediaTime() < deadline,
                   !CGEventSource.buttonState(.combinedSessionState, button: .left),
                   !CGEventSource.buttonState(.combinedSessionState, button: .right) else { return answer(nil) }
-            if let recent = entry {
-                entry = nil
-                if scroll, PrivateCalls.windowNumber != nil, let target = recent.target(at: point, now: began, frontApp: NSWorkspace.shared.frontmostApplication?.processIdentifier) {
-                    return answer(target)
-                }
-            }
-            guard let target = candidate(at: point),
+            let recent = entry
+            entry = nil
+            let continuation = scroll && PrivateCalls.windowNumber != nil
+                ? recent?.target(at: point, now: began, frontApp: NSWorkspace.shared.frontmostApplication?.processIdentifier) : nil
+            if let continuation, continuation.followingEntry { return answer(continuation) }
+            guard let target = candidate(at: point, continuingFill: continuation),
                   verify(at: point, for: target, by: deadline) else { return answer(nil) }
-            answer(target)
+            guard scroll, !target.fullScreen else { return answer(target) }
+            DispatchQueue.main.async {
+                var checked = target
+                checked.desktopFilled = target.fills(Windows.room(at: point, fallback: target.frame))
+                answer(checked.followingFill && !checked.desktopFilled ? nil : checked)
+            }
         }
     }
 
@@ -104,6 +108,9 @@ enum Bars {
             frame: wf
         )
         guard TitleBar.isEligibleWindow(facts) else { return false }
+        // WindowList matched the exact foreground window at the original pointer. Only an upward
+        // continuation is accepted here, after the main thread confirms it actually fills the desktop.
+        if target.followingFill { return window.windowNumber == target.number && wf.contains(point) }
         guard TitleBar.isInTopBand(point, of: wf) else { return false }
 
         var buttonFrames: [CGRect] = []

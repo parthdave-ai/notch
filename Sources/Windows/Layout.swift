@@ -156,33 +156,35 @@ enum SwipeMath {
     }
 }
 
-/// Select Fill first. A sustained upward push can then select the native full-screen Space.
-/// A pause makes a shorter second push sufficient. Event timestamps survive buffered title-bar lookups.
+/// Two upward stages, measured using physical scroll samples. A short flick fills the desktop.
 struct FullScreenSwipe {
+    private let startsFilled: Bool
+    init(startsFilled: Bool = false) { self.startsFilled = startsFilled }
     private var enteredFill = 0.0
     private var lastMotion = 0.0
     private var continued: CGFloat = 0
-    private var afterPause: CGFloat?
+    private var resumed = false
 
     mutating func destination(_ candidate: Place?, current: Place?, dx: CGFloat, dy: CGFloat, time: Double) -> Place? {
-        guard candidate == .fill, current == .fill || current == .full else {
+        guard candidate == .fill else {
+            continued = 0
+            resumed = false
+            return candidate
+        }
+        if startsFilled || current == .full { return .full }
+        guard current == .fill else {
             enteredFill = time
             lastMotion = time
             continued = 0
-            afterPause = nil
-            return candidate
+            resumed = false
+            return .fill
         }
-        let reach = SwipeMath.reach
-        if afterPause == nil, time - lastMotion >= 0.1 { afterPause = 0 }
-        if dx != 0 || dy != 0 { lastMotion = time }
-        continued = min(max(continued - dy, 0), 4 * reach)
-        if let distance = afterPause { afterPause = min(max(distance - dy, 0), 2 * reach) }
-
-        // Ignore the overshoot of a single fast flick. A stationary or momentum event cannot promote Fill.
-        let keeping = current == .full
-        guard keeping || dy < 0 else { return .fill }
-        let sustained = time - enteredFill >= 0.12 && continued >= (keeping ? 2.4 : 3) * reach
-        let resumed = (afterPause ?? 0) >= (keeping ? 0.5 : 0.9) * reach
-        return sustained || resumed ? .full : .fill
+        guard dx != 0 || dy != 0 else { return .fill }
+        // Discard the overshoot of the first flick when motion resumes after a brief hold.
+        if !resumed, time - lastMotion >= 0.06 { continued = 0; resumed = true }
+        lastMotion = time
+        continued = max(0, continued - dy)
+        let distance = resumed ? SwipeMath.reach * 0.9 : SwipeMath.reach
+        return dy < 0 && continued >= distance && (resumed || time - enteredFill >= 0.065) ? .full : .fill
     }
 }

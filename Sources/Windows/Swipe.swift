@@ -2,8 +2,8 @@ import AppKit
 
 /// Moves windows with the trackpad. Put the pointer on a window's title bar and swipe with two fingers:
 /// left or right for that half of the screen, up to fill it, down to minimise, diagonally for a quarter.
-/// A dashed outline follows the gesture. The second upward push enters full screen immediately.
-/// Lifting commits ordinary desktop placements.
+/// Up fills the desktop immediately. A second upward push enters a native full-screen Space.
+/// Lifting commits the other desktop placements.
 /// Continuing upward past "fill" asks for the Mac's own full screen, and pinching the fingers
 /// together on a title bar closes the window.
 enum Swipe {
@@ -28,6 +28,7 @@ enum Swipe {
     private static var pinched = 0.0
     private static var squeeze: CGFloat = 0
     private static var fullScreenSwipe = FullScreenSwipe()
+    private static var sentFill = false
     private static var session = 0
     private static var window: Target?
     private static var holding: Gesture?
@@ -157,15 +158,19 @@ enum Swipe {
             }
         }
         if phase == EventCodes.scrollBegan {
-            if active { active = false; hide() }
+            if active {
+                active = false
+                if sentFill, pick == .fill { finish(.fill) } else { hide() }
+            }
             if pinching, CACurrentMediaTime() > pinched + 1 { pinching = false; hide() }
             guard !pinching, holding == nil else { return event }
             return begin(.scroll, event)
         }
-        if active, window == nil, glide != EventCodes.glideNone {
-            // Some drivers start momentum without a separate physical end. The completed push owns the tail.
+        if active, glide != EventCodes.glideNone, window == nil || (sentFill && pick == .fill) {
+            // Some drivers start momentum without a separate physical end. It cannot promote Fill.
             active = false
             momentum.captured = glide != EventCodes.glideEnd
+            finish(pick)
             return nil
         }
         if active, glide == EventCodes.glideNone, phase == EventCodes.scrollChanged {
@@ -195,7 +200,7 @@ enum Swipe {
     private static func answered(_ question: Int, _ target: Target?) {
         guard question == asked, let gesture = holding else { return }
         guard let target else { return give() }
-        if target.followingEntry {
+        if target.followingEntry || target.followingFill {
             followUp = target
             followUpTravel = .zero
             for event in held {
@@ -211,10 +216,11 @@ enum Swipe {
         guard let target = followUp else { return }
         let phase = event.getIntegerValueField(.scrollWheelEventScrollPhase)
         if phase == EventCodes.scrollEnded || phase == EventCodes.scrollCancelled { return give() }
-        followUpTravel = SwipeMath.advance(followUpTravel, dx: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2),
-                                           dy: event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1))
-        switch FullScreenEntry.direction(followUpTravel) {
-        case .horizontal: accept(.scroll, target)
+        let physicalSign: CGFloat = NSEvent(cgEvent: event)?.isDirectionInvertedFromDevice == false ? -1 : 1
+        followUpTravel = SwipeMath.advance(followUpTravel, dx: physicalSign * event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2),
+                                           dy: physicalSign * event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1))
+        switch SwipeContinuation.direction(followUpTravel, fromFill: target.followingFill) {
+        case .accept: accept(.scroll, target)
         case .pass: give()
         case .undecided: break
         }
@@ -263,7 +269,7 @@ enum Swipe {
 
     private static func start(_ target: Target, at event: CGEvent, pinch: Bool = false) {
         window = target; travel = .zero; pick = nil; shown = false; anchor = event.location
-        fullScreenSwipe = FullScreenSwipe(); last = CACurrentMediaTime()
+        fullScreenSwipe = FullScreenSwipe(startsFilled: target.desktopFilled); sentFill = false; last = CACurrentMediaTime()
         session += 1
         if event.type == .scrollWheel { sign = NSEvent(cgEvent: event)?.isDirectionInvertedFromDevice == false ? -1 : 1 }
         if pinch { pinching = true; squeeze = 0; pinched = last } else { active = true }
@@ -284,12 +290,13 @@ enum Swipe {
         guard let target = window else { return }
         window = nil
         let lifted = CACurrentMediaTime(), wasShown = shown, pointer = anchor
-        if place == .full { Bars.remember(target, at: pointer, since: lifted) }
+        if place == .full || (place == .fill && sentFill) { Bars.remember(target, at: pointer, since: lifted, fromFill: place == .fill) }
+        let alreadyPlaced = place == .fill && sentFill
         shown = false
         DispatchQueue.main.async {
             guard running else { return }
             let display = Windows.displayBounds(at: pointer, fallback: target.frame)
-            if let place { Windows.send(target, to: place, pointer: pointer, room: display.room, lifted: lifted) }
+            if let place, !alreadyPlaced { Windows.send(target, to: place, pointer: pointer, room: display.room, lifted: lifted) }
             if wasShown { Pointer.finish(place, target: target, display: display) }
         }
     }
@@ -323,7 +330,17 @@ enum Swipe {
                 // additional deltas, a stationary hold and the eventual lift cannot issue another command.
                 shown = true
                 finish(.full)
-            } else { preview(now) }
+            } else {
+                if now == .fill, !sentFill, let target = window, !target.fullScreen {
+                    sentFill = true
+                    let point = anchor, started = CACurrentMediaTime()
+                    DispatchQueue.main.async {
+                        guard running else { return }
+                        Windows.send(target, to: .fill, pointer: point, room: Windows.room(at: point, fallback: target.frame), lifted: started)
+                    }
+                }
+                preview(now)
+            }
         } else if !shown, hypot(travel.x, travel.y) >= SwipeMath.previewReach {
             preview(nil)
         }

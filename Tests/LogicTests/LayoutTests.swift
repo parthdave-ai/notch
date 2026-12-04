@@ -257,7 +257,7 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
 @Test func quickFullScreenFollowUpUsesOnlyTheOriginalPointAppAndWindow() {
     let window = Target(app: 10, number: 42, frame: across(300, 600), fullScreen: false)
     let button = CGPoint(x: 52, y: 318)
-    let entry = FullScreenEntry(window: window, point: button, since: 10)
+    let entry = SwipeContinuation(window: window, point: button, since: 10)
     let follow = entry.target(at: button, now: 10.1, frontApp: 10)
     #expect(follow?.followingEntry == true)
     #expect(follow?.number == 42)
@@ -279,11 +279,11 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
 }
 
 @Test func onlySidewaysTravelClaimsAFullScreenFollowUp() {
-    #expect(FullScreenEntry.direction(CGPoint(x: 2, y: 1)) == .undecided)
-    #expect(FullScreenEntry.direction(CGPoint(x: -25, y: 2)) == .horizontal)
-    #expect(FullScreenEntry.direction(CGPoint(x: 25, y: -2)) == .horizontal)
-    #expect(FullScreenEntry.direction(CGPoint(x: 0, y: 25)) == .pass)
-    #expect(FullScreenEntry.direction(CGPoint(x: 25, y: 25)) == .pass)
+    #expect(SwipeContinuation.direction(CGPoint(x: 2, y: 1)) == .undecided)
+    #expect(SwipeContinuation.direction(CGPoint(x: -25, y: 2)) == .accept)
+    #expect(SwipeContinuation.direction(CGPoint(x: 25, y: -2)) == .accept)
+    #expect(SwipeContinuation.direction(CGPoint(x: 0, y: 25)) == .pass)
+    #expect(SwipeContinuation.direction(CGPoint(x: 25, y: 25)) == .pass)
 }
 
 @Test func topToolbarMustBeAnchoredAtTopOfWindow() {
@@ -333,7 +333,7 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
     #expect(place == .fill)
     for step in 1...8 {
         place = gesture.destination(.fill, current: place, dx: 0, dy: -8, time: 2 + Double(step) * 0.02)
-        #expect(place == (step < 8 ? .fill : .full))
+        #expect(place == (step < 4 ? .fill : .full))
     }
     #expect(gesture.destination(.fill, current: place, dx: 0, dy: 1, time: 2.17) == .full)
     #expect(gesture.destination(.left, current: .full, dx: -30, dy: 3, time: 2.18) == .left)
@@ -355,10 +355,10 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
     #expect(second.destination(.fill, current: place, dx: 0, dy: -11, time: 2.22) == .full)
 }
 
-@Test func slowUninterruptedMotionStaysOnTheDesktopUntilAnActualPause() {
+@Test func slightDriftStaysOnTheDesktopUntilTheSecondPush() {
     var gesture = FullScreenSwipe()
     var placed = gesture.destination(.fill, current: nil, dx: 0, dy: -24, time: 1)
-    for n in 1...40 {
+    for n in 1...12 {
         placed = gesture.destination(.fill, current: placed, dx: 0, dy: -1, time: 1 + Double(n) * 0.03)
     }
     #expect(placed == .fill)
@@ -394,4 +394,41 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
         #expect(SnapAppearance.radius(for: nil, sourceIsFullScreen: true, desktopRadius: radius) == 0)
         #expect(SnapAppearance.radius(for: .close, sourceIsFullScreen: false, desktopRadius: radius) == radius)
     }
+}
+
+@Test func secondShortUpwardPushAndAlreadyFilledDesktopEnterNativeFullScreen() {
+    var gesture = FullScreenSwipe()
+    #expect(gesture.destination(.fill, current: nil, dx: 0, dy: -23, time: 1) == .fill)
+    #expect(gesture.destination(.fill, current: .fill, dx: 0, dy: -11, time: 1.065) == .fill)
+    #expect(gesture.destination(.fill, current: .fill, dx: 0, dy: -13, time: 1.083) == .full)
+    var sparse = FullScreenSwipe()
+    #expect(sparse.destination(.fill, current: nil, dx: 0, dy: -24, time: 1) == .fill)
+    #expect(sparse.destination(.fill, current: .fill, dx: 0, dy: -10, time: 1.08) == .fill)
+    #expect(sparse.destination(.fill, current: .fill, dx: 0, dy: -10, time: 1.16) == .full)
+    var already = FullScreenSwipe(startsFilled: true)
+    #expect(already.destination(.fill, current: nil, dx: 0, dy: -23, time: 2) == .full)
+    #expect(already.destination(.minimize, current: nil, dx: 0, dy: 23, time: 2) == .minimize)
+}
+
+@Test func followUpAtTheOldTitleBarRequiresTheSameFilledWindowAndUpwardScroll() {
+    let room = CGRect(x: -1400, y: 25, width: 1400, height: 870)
+    var target = Target(app: 70, number: 81, frame: room, fullScreen: false)
+    #expect(target.fills(room))
+    target.frame.size.height -= 25
+    #expect(!target.fills(room))
+    let point = CGPoint(x: -750, y: 230)
+    let recent = SwipeContinuation(window: target, point: point, since: 2, fromFill: true)
+    #expect(recent.target(at: point, now: 2.4, frontApp: 70)?.followingFill == true)
+    #expect(recent.target(at: point, now: 2.4, frontApp: 71) == nil)
+    let hit = WindowList.Entry(layer: 0, app: 70, owner: "Test", number: 81, frame: room, seen: true)
+    func candidate(_ list: [WindowList.Entry], continuation: Target?) -> Target? {
+        WindowList.target(at: point, on: room, fullScreen: false, in: list, ownApp: 42, cursorLevel: 128, continuingFill: continuation)
+    }
+    #expect(candidate([hit], continuation: nil) == nil)
+    #expect(candidate([hit], continuation: target)?.followingFill == true)
+    let covering = WindowList.Entry(layer: 0, app: 70, owner: "Test", number: 82, frame: room, seen: true)
+    #expect(candidate([covering, hit], continuation: target) == nil)
+    #expect(SwipeContinuation.direction(CGPoint(x: 1, y: -23), fromFill: true) == .accept)
+    #expect(SwipeContinuation.direction(CGPoint(x: 1, y: 23), fromFill: true) == .pass)
+    #expect(SwipeContinuation.direction(CGPoint(x: 25, y: 0), fromFill: true) == .pass)
 }

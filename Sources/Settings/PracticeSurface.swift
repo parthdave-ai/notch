@@ -4,6 +4,8 @@ import SwiftUI
 struct PracticeSurface: NSViewRepresentable {
     let titleBar: CGRect
     let initiallyArmed: Bool
+    var desktopFilled = false
+    var filledDuringSwipe: () -> Void = {}
     let started: (_ usingPointer: Bool) -> Void
     let moved: (Place?, [CGPoint]) -> Void
     let finished: (Place?) -> Void
@@ -120,7 +122,7 @@ struct PracticeSurface: NSViewRepresentable {
             travel = .zero
             squeeze = 0
             target = nil
-            fullScreenSwipe = FullScreenSwipe()
+            fullScreenSwipe = FullScreenSwipe(startsFilled: mode == .swipe && surface.desktopFilled)
             surface.started(mode == .mouse)
             report()
             return true
@@ -129,7 +131,9 @@ struct PracticeSurface: NSViewRepresentable {
         private func advance(dx: CGFloat, dy: CGFloat, time: Double) {
             travel = SwipeMath.advance(travel, dx: dx, dy: dy)
             let next = SwipeMath.place(for: travel, current: target)
-            target = fullScreenSwipe.destination(next, current: target, dx: dx, dy: dy, time: time)
+            let previous = target
+            target = fullScreenSwipe.destination(next, current: previous, dx: dx, dy: dy, time: time)
+            if input == .swipe, target == .fill, previous != .fill { surface.filledDuringSwipe() }
             report()
         }
 

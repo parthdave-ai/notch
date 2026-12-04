@@ -46,7 +46,7 @@ Back to the [front page](../README.md).
 - **Hyper Key.** Hold Caps Lock with another key, and it counts as Control, Option, Shift and Command at
   once. No app uses that combination, so every Caps Lock shortcut is yours. Off at first.
 - **Window Snapping.** Two fingers on a window's title bar: left or right for half the screen, diagonally for a
-  quarter, up to fill it, down to minimise. To enter native full screen, keep your fingers down and continue upward past Fill. The green outline confirms the second push and the window enters full screen immediately. Pinch to close. A dashed outline shows
+  quarter, up to fill the desktop immediately, down to minimise. To enter native full screen, keep your fingers down and push upward again. A fresh upward swipe on an already-filled title bar also enters full screen. The green outline confirms the second push and the window enters full screen immediately. Pinch to close. A dashed outline shows
   the destination on your desktop. The trackpad knocks as the choice changes. Lift for a desktop placement and the outline settles
   into place. Full screen uses green, minimise uses yellow, and close outlines the window in red. Reduce Motion keeps
   the preview static. In Settings → Window Snapping, click the illustrated desktop, move the pointer to preview a

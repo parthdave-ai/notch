@@ -3,6 +3,7 @@ import Testing
 @testable import Logic
 
 @MainActor private final class PracticeSession {
+    var earlyFills = 0
     var starts = 0
     var cancels = 0
     var preview: Place?
@@ -11,7 +12,7 @@ import Testing
     let selectedLesson: Bool
     lazy var view: PracticeSurface.GestureView = {
         let surface = PracticeSurface(titleBar: CGRect(x: 20, y: 10, width: 80, height: 22),
-                                      initiallyArmed: selectedLesson, started: { [unowned self] _ in starts += 1 },
+                                      initiallyArmed: selectedLesson, filledDuringSwipe: { [unowned self] in earlyFills += 1 }, started: { [unowned self] _ in starts += 1 },
                                       moved: { [unowned self] in preview = $0; contacts = $1 },
                                       finished: { [unowned self] in placements.append($0) }, cancelled: { [unowned self] in cancels += 1 })
         let view = PracticeSurface.GestureView(surface)
@@ -118,7 +119,7 @@ import Testing
 @Test @MainActor func secondUpwardPushEntersFullScreenOnceBeforeLift() {
     let session = PracticeSession()
     #expect(session.scroll(.began, upward: 36, at: 1))
-    #expect(session.preview == .fill && session.placements.isEmpty)
+    #expect(session.preview == .fill && session.earlyFills == 1 && session.placements.isEmpty)
     for n in 1...8 { #expect(session.scroll(.changed, upward: 8, at: 1 + 0.025 * Double(n))) }
     #expect(session.placements == [.full])
     #expect(session.scroll(.changed, upward: -25, at: 5))
