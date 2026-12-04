@@ -226,7 +226,7 @@ private func audioPiece(rate: Double = 16000, level: Float) -> AVAudioPCMBuffer 
     """.write(to: cli, atomically: true, encoding: .utf8)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: cli.path)
     let provider: any RecordingTranscriber = FileTranscriber(model: .init(engine: .whisper, file: weights), toolDirectories: [folder])
-    #expect(provider.setupIssue == "INSTALL FFMPEG")
+    #expect(provider.setupIssue == nil)
     #expect(provider.dictationSetupIssue == nil)
     let result = try await provider.transcribeMicrophonePCM(wav)
     #expect(result.fullText == "direct microphone audio")

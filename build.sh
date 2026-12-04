@@ -48,6 +48,7 @@ sources=()
 while IFS= read -r -d '' source; do
     sources+=("$source")
 done < <(find Sources -name '*.swift' -print0 | sort -z)
+scripts/bundle-speech.sh "$APP" "$MIN_MACOS"
 cp Resources/UpdatePublicKey.txt "$APP/Contents/Resources/"
 cp install.sh "$APP/Contents/Resources/install-update.sh"
 swiftc -O -swift-version 5 -target "arm64-apple-macos$MIN_MACOS" $STRICT -parse-as-library Updater/*.swift -o "$APP/Contents/MacOS/NotchUpdate"

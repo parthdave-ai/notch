@@ -19,7 +19,7 @@ enum DictationModel: Hashable {
 
     func label(scribeName: String?) -> String {
         switch self {
-        case .apple: "Apple SpeechTranscriber"
+        case .apple: "Apple Dictation"
         case .local(let model): model.label(scribeName: scribeName)
         }
     }

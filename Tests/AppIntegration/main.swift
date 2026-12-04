@@ -49,6 +49,7 @@ struct CheckFailure: Error, CustomStringConvertible {
 
     /// Run the production feature controllers without starting the app, installing event taps or opening devices.
     func runHeadless() async throws {
+        try await checkModelDownloads()
         try checkNoiseRemoval()
         let capture = SCStreamConfiguration()
         for missing in [CGFloat.zero, .nan] {
@@ -171,39 +172,81 @@ struct CheckFailure: Error, CustomStringConvertible {
     }
 
     private func checkSpeech() async throws {
-        guard let (locale, format) = await Recognizer.setup(fetch: false),
-              locale.language.languageCode == "en" else {
+        guard let configuration = await Recognizer.setup(fetch: false),
+              configuration.locale.language.languageCode == "en" else {
             passed.append("SKIP English dictation fixture — requires an installed English speech model")
             return
         }
-        let prepared = Recognizer.Prepared(locale: locale, format: format)
-        await prepared.loading.value
-        let audio = try AVAudioFile(forReading: workspace.appending(path: "voice-isolation.wav"), commonFormat: .pcmFormatFloat32, interleaved: false)
-        let filter = try DictationVoiceIsolation()
-        let dictation = Dictation()
-        let session = MicrophoneSession(update: { dictation.take($0, final: $1) },
-                                        failed: { _ in }, retiredFailed: { _ in })
-        try session.use { update, failed in
-            Recognizer(prepared: prepared, update: update, failed: failed)
-        }
-        do {
-            while audio.framePosition < audio.length {
-                let frames = DictationVoiceIsolation.framesPerBuffer
-                guard let buffer = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: frames)
-                else { throw CheckFailure("Could not allocate a speech fixture buffer") }
-                try audio.read(into: buffer)
-                session.hear(try filter.process(buffer))
-                try await Task.sleep(for: .milliseconds(20))
+        for cold in [false, true] {
+            let prepared = Recognizer.Prepared(configuration)
+            await prepared.loading.value
+            let audio = try AVAudioFile(forReading: workspace.appending(path: "voice-isolation.wav"), commonFormat: .pcmFormatFloat32, interleaved: false)
+            let filter = try DictationVoiceIsolation()
+            let dictation = Dictation()
+            let session = MicrophoneSession(update: { dictation.take($0, final: $1) },
+                                            failed: { _ in }, retiredFailed: { _ in })
+            try session.use { update, failed in
+                if cold {
+                    return PreparingAppleSpeech(prepare: {
+                        try await Task.sleep(for: .milliseconds(700))
+                        return prepared
+                    }, update: update, failed: failed)
+                }
+                return Recognizer(prepared: prepared, update: update, failed: failed)
             }
-            try filter.finish { session.hear($0) }
-            try await session.finish()
-        } catch {
-            await session.cancel().value
-            throw error
+            do {
+                while audio.framePosition < audio.length {
+                    let frames = DictationVoiceIsolation.framesPerBuffer
+                    guard let buffer = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: frames)
+                    else { throw CheckFailure("Could not allocate a speech fixture buffer") }
+                    try audio.read(into: buffer)
+                    session.hear(try filter.process(buffer))
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                try filter.finish { session.hear($0) }
+                try await session.finish()
+            } catch {
+                await session.cancel().value
+                throw error
+            }
+            let words = dictation.words.map { $0.text.lowercased().trimmingCharacters(in: .punctuationCharacters) }
+            try check(words.contains("purple") && words.contains("garden") && words.contains("morning"),
+                      cold ? "Cold Apple startup preserves the opening words during model preparation" : "Apple dictation recognizes the opening and closing words of voice-isolated generated speech")
         }
-        let words = dictation.words.map { $0.text.lowercased().trimmingCharacters(in: .punctuationCharacters) }
-        try check(words.contains("purple") && words.contains("garden") && words.contains("morning"),
-                  "Apple dictation recognizes the opening and closing words of voice-isolated generated speech")
+    }
+
+    private func checkModelDownloads() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "notch-model-check-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let helper = root.appending(path: "fixture")
+        let assets = root.appending(path: "weights")
+        let controller = SpeechModelDownloads(directory: assets, helper: helper)
+        func helperScript(_ body: String) throws {
+            try ("#!/bin/sh\n" + body).write(to: helper, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+        }
+        var selections: [RecordingModel] = []
+        try helperScript("echo 'Connection lost' >&2; exit 1")
+        controller.select(.whisper) { selections.append($0) }
+        try await waitFor("Download error did not finish") { controller.active == nil }
+        try check(selections.isEmpty && controller.message?.contains("Connection lost") == true,
+                  "A failed model download explains the error and preserves the previous selection")
+        try helperScript("printf 17 > \"$2/progress\"; exec /bin/sleep 10")
+        controller.select(.parakeet) { selections.append($0) }
+        try await waitFor("No model download progress") { controller.percent == 17 }
+        controller.cancel()
+        try await waitFor("Canceled model left staging files") { (try? FileManager.default.contentsOfDirectory(atPath: assets.path))?.isEmpty == true }
+        try check(selections.isEmpty && controller.active == nil, "Cancel stops the download and releases its incomplete weights")
+        try helperScript("/usr/sbin/mkfile -n 147951465 \"$2/ggml-base.bin\"")
+        controller.select(.whisper) { selections.append($0) }
+        try await waitFor("Retry did not finish") { controller.active == nil }
+        let file = assets.appending(path: SpeechModelAsset.whisper.filename)
+        let model = RecordingModel(engine: .whisper, file: file)
+        try check(selections == [model] && controller.message == nil, "Retry selects the newly installed model")
+        try FileManager.default.removeItem(at: helper)
+        controller.select(.whisper) { selections.append($0) }
+        try check(selections == [model, model] && controller.active == nil, "Selecting installed weights works offline")
     }
 
     private func checkFocus() async throws {

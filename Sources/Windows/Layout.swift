@@ -160,7 +160,7 @@ enum SwipeMath {
 struct FullScreenSwipe {
     private let startsFilled: Bool
     init(startsFilled: Bool = false) { self.startsFilled = startsFilled }
-    private var enteredFill = 0.0
+    private var upwardSamples = 0
     private var lastMotion = 0.0
     private var continued: CGFloat = 0
     private var resumed = false
@@ -173,7 +173,7 @@ struct FullScreenSwipe {
         }
         if startsFilled || current == .full { return .full }
         guard current == .fill else {
-            enteredFill = time
+            upwardSamples = 0
             lastMotion = time
             continued = 0
             resumed = false
@@ -183,8 +183,9 @@ struct FullScreenSwipe {
         // Discard the overshoot of the first flick when motion resumes after a brief hold.
         if !resumed, time - lastMotion >= 0.06 { continued = 0; resumed = true }
         lastMotion = time
+        upwardSamples = dy < 0 ? upwardSamples + 1 : 0
         continued = max(0, continued - dy)
         let distance = resumed ? SwipeMath.reach * 0.9 : SwipeMath.reach
-        return dy < 0 && continued >= distance && (resumed || time - enteredFill >= 0.065) ? .full : .fill
+        return dy < 0 && continued >= distance && (resumed || upwardSamples >= 2) ? .full : .fill
     }
 }

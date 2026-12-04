@@ -36,6 +36,7 @@ struct RecordingModel: Hashable {
 
     func label(scribeName: String?) -> String {
         guard let file else { return scribeName ?? "Scribe · model unreported" }
+        if let asset = SpeechModelAsset.allCases.first(where: { $0.filename == file.lastPathComponent }) { return asset.title }
         var name = file.deletingPathExtension().lastPathComponent
         if name.hasPrefix("ggml-") { name.removeFirst(5) }
         if name.lowercased().hasPrefix(engine.rawValue + "-") { name.removeFirst(engine.rawValue.count + 1) }
@@ -52,7 +53,7 @@ struct RecordingModel: Hashable {
     /// A shallow scan only when the chooser opens. Models elsewhere can be selected with the file picker.
     static func installed() async -> [Self] {
         await Task.detached(priority: .utility) {
-            installed(in: FileManager.default.homeDirectoryForCurrentUser.appending(path: "whisper-models"))
+            installed(in: SpeechModelAsset.directory) + installed(in: FileManager.default.homeDirectoryForCurrentUser.appending(path: "whisper-models"))
         }.value
     }
 

@@ -33,6 +33,17 @@ struct RecordingMicrophone {
     }
 
     @available(macOS 15, *)
+    /// Dictation only needs a busy/idle answer. Enumerate devices and shared routes only when another process owns input.
+    static func usedByAnotherProcess() -> Bool {
+        guard let processes = try? AudioHardwareSystem.shared.processes else { return current().mayBeInUse }
+        for process in processes {
+            guard let running = try? process.isRunningInput else { return current().mayBeInUse }
+            if running, (try? process.pid) != getpid() { return current().mayBeInUse }
+        }
+        return false
+    }
+
+    @available(macOS 15, *)
     static func current() -> Self {
         let devices = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone, .external], mediaType: .audio, position: .unspecified).devices
         let preferred = AVCaptureDevice.default(for: .audio)

@@ -56,7 +56,7 @@ needs them, never at launch.
 
 ### Privacy and updates
 
-- Capture and speech data stay on the Mac. The separate update helper fetches only public GitHub release metadata, archives and signatures. macOS may download its speech model, and Scribe can fetch a link the user supplies.
+- Capture and speech data stay on the Mac. The separate update helper fetches only public GitHub release metadata, archives and signatures. The separate speech-model helper downloads public weights from Hugging Face on request and checks their pinned size and SHA-256. macOS may download its speech model, and Scribe can fetch a link the user supplies.
 - It writes no log of key presses, dictated text, clipboard text or window titles. When something fails, it writes
   one line to the Mac's log: what failed, in words fixed in the code, and macOS's number for why.
 - The update helper is bundled inside Notch and runs under your account. Scribe is installed separately and runs as you.

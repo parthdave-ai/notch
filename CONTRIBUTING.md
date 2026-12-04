@@ -1,7 +1,7 @@
 # Contributing to Notch
 
 Notch is small on purpose: one native Mac app, plain Swift built by one script, no outside code and no
-network code in the main executable. Release traffic belongs to the updater. These rules keep it that way.
+network code in the main executable. Release and model downloads run in separate helpers. These rules keep it that way.
 
 - Security problems: do not open an issue. See [SECURITY.md](SECURITY.md).
 - Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md).
@@ -22,7 +22,7 @@ network code in the main executable. Release traffic belongs to the updater. The
 
 A change fits when:
 1. it belongs to a part that already exists: a gauge, a tool or a setting;
-2. it adds no library and keeps network access inside the release helper;
+2. it adds no library and keeps network access inside the release and model-download helpers;
 3. it is off by default if it needs a permission or changes how the Mac behaves;
 4. the app stays small, and looks and sounds the same.
 
@@ -33,7 +33,7 @@ name, icon and bundle id.
 
 - **Dependencies.** No Swift packages, CocoaPods, Carthage, frameworks, binaries or copied-in libraries. Only what
   ships with macOS and Swift. (`Package.swift` exists only to run the tests, and names no packages.)
-- **Network code.** Only the separate GitHub release helper in `Updater/` may use the network. Capture and speech code stay offline.
+- **Network code.** The GitHub release helper in `Updater/` and the public model fetcher in `ModelDownload/` make the download requests. Capture and speech code stay offline.
 - **Telemetry.** No analytics, usage counts, crash services or "anonymous" statistics, not even opt-in.
 - **An Xcode project.** `build.sh` stays the only way to build the app.
 - **Private calls linked directly:** `@_silgen_name`, or linking a private framework. See the code rules.
@@ -43,7 +43,7 @@ name, icon and bundle id.
   named in the pull request. Nothing from GPL projects.
 - **Mixed pull requests:** a fix, a rename and a reformat together. Split them.
 
-Scribe runs as a separate process for recordings and links. Local Whisper and Parakeet models use a compatible command-line decoder. The user installs these providers separately. Keep network access out of Notch itself. `scripts/rules.sh` checks the app and its source.
+Scribe runs as a separate process for recordings and links. Whisper and Parakeet use the static arm64 decoders in `Resources/SpeechRuntime.tgz`. Maintainers can rebuild that archive with CMake and `scripts/rebuild-speech-runtime.sh`. Keep network access out of Notch itself. `scripts/rules.sh` checks the app and its source.
 
 ## Build and run
 

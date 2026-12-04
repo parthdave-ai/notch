@@ -134,10 +134,6 @@
 #windows .wn-ring.is-go { animation: wn-knock .62s cubic-bezier(.15, .7, .3, 1) both; }
 @keyframes wn-knock { from { opacity: .9; transform: scale(.3); } to { opacity: 0; transform: scale(1.5); } }
 /* a rest: the fingers hold still for a moment before pushing on */
-#windows .wn-hold { position: absolute; left: 50%; top: var(--cy); width: 60px; height: 60px; margin: -30px 0 0 -30px; overflow: visible; fill: none; stroke: rgba(255, 255, 255, .85); stroke-width: 1.5; stroke-linecap: round; opacity: 0; transform: rotate(-90deg); transition: opacity .2s; }
-#windows .wn-hold circle { --wt: 0ms; stroke-dasharray: 169.7; stroke-dashoffset: 169.7; transition: stroke-dashoffset var(--wt) linear; }
-#windows .wn-hold.is-on { opacity: 1; }
-#windows .wn-hold.is-on circle { stroke-dashoffset: 0; }
 
 /* ---------- the four steps (.steps), lit in turn as the demo goes; the lit one's line runs for as long as the step takes ---------- */
 #windows .steps { list-style: none; padding: 0; }

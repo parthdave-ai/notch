@@ -39,8 +39,8 @@ struct Wings: View {
                 HStack(spacing: 0) {
                     readout(words.count)
                     Rectangle().fill(unlit).frame(width: 0.5)
-                    if dictation.usesLocalModel, words.isEmpty, dictation.receivingAudio {
-                        Text("Listening · text after pauses").foregroundStyle(gray)
+                    if words.isEmpty, dictation.receivingAudio {
+                        Text(dictation.usesLocalModel ? "Listening · text after pauses" : "Listening…").foregroundStyle(gray)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Wings.margin)
                     } else { transcript(words, starts: starts).padding(.horizontal, Wings.margin) }
                 }

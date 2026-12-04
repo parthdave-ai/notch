@@ -147,8 +147,9 @@ in the settings, and which calls are not in Apple's published SDK.
   what the notch shows of the one in hand; saving each `.txt` transcript on the Desktop; stopping; the watch on drags near the notch.
 - `RecordingModel.swift` persists a recording engine and weights path. Each queue entry snapshots the model and
   speaker setting. Implement `RecordingTranscriber` and register an engine to extend the chooser and queue.
+- `SpeechModelDownloads.swift` coordinates selection, progress and cancellation. `ModelDownload/main.swift` verifies the catalog weights before they enter Application Support.
 - `FileTranscriber.swift` normalizes local audio in a private temporary folder and runs the chosen Whisper or
-  Parakeet executable. Cancellation waits for child exit before cleaning up. Scribe retains link and playlist support.
+  Parakeet executable bundled in Contents/Helpers/Speech. AVFoundation can decode local media on a fresh Mac. Cancellation waits for child exit before cleaning up. Scribe retains link and playlist support.
 - `Scribe.swift`: the separate app that does the work: where its program is, starting it for one recording or for a
   channel's list, reading the lines it prints, ending it.
 - `Transcript.swift`: what Scribe hands back, and what Notch makes of it: the text, the file's name, the word

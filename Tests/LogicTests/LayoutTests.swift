@@ -333,7 +333,7 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
     #expect(place == .fill)
     for step in 1...8 {
         place = gesture.destination(.fill, current: place, dx: 0, dy: -8, time: 2 + Double(step) * 0.02)
-        #expect(place == (step < 4 ? .fill : .full))
+        #expect(place == (step < 3 ? .fill : .full))
     }
     #expect(gesture.destination(.fill, current: place, dx: 0, dy: 1, time: 2.17) == .full)
     #expect(gesture.destination(.left, current: .full, dx: -30, dy: 3, time: 2.18) == .left)
@@ -431,4 +431,12 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
     #expect(SwipeContinuation.direction(CGPoint(x: 1, y: -23), fromFill: true) == .accept)
     #expect(SwipeContinuation.direction(CGPoint(x: 1, y: 23), fromFill: true) == .pass)
     #expect(SwipeContinuation.direction(CGPoint(x: 25, y: 0), fromFill: true) == .pass)
+}
+
+@Test func aFastContinuousPushPromotesFillBeforeLift() {
+    var gesture = FullScreenSwipe()
+    var place = gesture.destination(.fill, current: nil, dx: 0, dy: -23, time: 4)
+    place = gesture.destination(.fill, current: place, dx: 0, dy: -11, time: 4.008)
+    #expect(place == .fill)
+    #expect(gesture.destination(.fill, current: place, dx: 0, dy: -13, time: 4.016) == .full)
 }

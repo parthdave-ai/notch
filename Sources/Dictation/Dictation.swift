@@ -11,7 +11,7 @@ struct Word {
 /// Dictation: listens on the microphone, turns speech into text on this Mac, and when you stop puts
 /// the text on the clipboard and into the text box you are in. The microphone keeps running across model changes.
 @MainActor @Observable final class Dictation {
-    private(set) var modelName = "Apple SpeechTranscriber"
+    private(set) var modelName = "Apple Dictation"
     private(set) var finishingModel: String?
     private(set) var activeModel: DictationModel = .apple
     var usesLocalModel: Bool { activeModel != .apple }
@@ -34,8 +34,9 @@ struct Word {
 
     @ObservationIgnored let loudness = Loudness()
     @ObservationIgnored var say: (String) -> Void = { _ in }        // shows a short line under the notch, e.g. why it could not start
-    @ObservationIgnored private var ready: (Locale, AVAudioFormat)?   // what the recogniser needs, found at launch
-    @ObservationIgnored private var discovery: Task<(Locale, AVAudioFormat)?, Never>?
+    @ObservationIgnored private var ready: Recognizer.Configuration?   // what the recogniser needs, found at launch
+    @ObservationIgnored private var discovery: Task<Void, Never>?
+    @ObservationIgnored private var discoveryWaiters: [UUID: CheckedContinuation<Recognizer.Configuration?, Never>] = [:]
     @ObservationIgnored private var preparedApple: Recognizer.Prepared?
     @ObservationIgnored private var restartRequested = false
     @ObservationIgnored private var recognizer: MicrophoneSession?
@@ -57,6 +58,7 @@ struct Word {
     typealias CloseMicrophone = @Sendable () -> Void
     // Open and close run in order on the audio queue. Only a successful open owns a tap.
     @ObservationIgnored private nonisolated let activeInput = OSAllocatedUnfairLock<CloseMicrophone?>(initialState: nil)
+    @ObservationIgnored private let usesSystemInput: Bool
     @ObservationIgnored private let openMicrophone: @Sendable (AVAudioEngine, MicrophoneSession, Loudness, Int) throws -> CloseMicrophone
     @ObservationIgnored private let microphonePermission: @MainActor @Sendable () -> AVAuthorizationStatus
     @ObservationIgnored private let requestMicrophone: @MainActor @Sendable () async -> Bool
@@ -67,16 +69,17 @@ struct Word {
 
     nonisolated init(microphonePermission: @escaping @MainActor @Sendable () -> AVAuthorizationStatus = { AVCaptureDevice.authorizationStatus(for: .audio) },
                      requestMicrophone: @escaping @MainActor @Sendable () async -> Bool = { await AVCaptureDevice.requestAccess(for: .audio) },
-                     microphoneInUse: @escaping @Sendable () -> Bool = { RecordingMicrophone.current().mayBeInUse },
+                     microphoneInUse: @escaping @Sendable () -> Bool = { RecordingMicrophone.usedByAnotherProcess() },
                      muteOutput: @escaping @MainActor @Sendable (Bool) -> Bool = {
                          if $0 { return Quiet.begin() }
                          Quiet.end()
                          return false
                      },
-                     openMicrophone: @escaping @Sendable (AVAudioEngine, MicrophoneSession, Loudness, Int) throws -> CloseMicrophone = { try Dictation.open($0, into: $1, loudness: $2, patience: $3) }) {
+                     openMicrophone: (@Sendable (AVAudioEngine, MicrophoneSession, Loudness, Int) throws -> CloseMicrophone)? = nil) {
         self.microphoneInUse = microphoneInUse
         self.muteOutput = muteOutput
-        self.openMicrophone = openMicrophone
+        self.usesSystemInput = openMicrophone == nil
+        self.openMicrophone = openMicrophone ?? { try Dictation.open($0, into: $1, loudness: $2, patience: $3) }
         self.microphonePermission = microphonePermission
         self.requestMicrophone = requestMicrophone
     }
@@ -89,7 +92,7 @@ struct Word {
         let warmInput = !Prefs.isSwitchedOff("DICT")
         Task.detached(priority: .utility) {
             LocalDictation.recover()
-            if warmInput { _ = RecordingMicrophone.current() }
+            if warmInput { _ = RecordingMicrophone.usedByAnotherProcess() }
         }
         prepareIsolation()
         prepareNextAppleSession()
@@ -97,9 +100,10 @@ struct Word {
 
     private func prepareIsolation() {
         let prefs = UserDefaults.standard
-        guard !shuttingDown, !Prefs.isSwitchedOff("DICT"), prefs.bool(forKey: Prefs.clean),
-              prefs.bool(forKey: Prefs.hush), !prefs.bool(forKey: Prefs.hear) else { return }
-        audio.async { [isolatedMicrophone] in isolatedMicrophone.prepare() }
+        guard usesSystemInput, !shuttingDown, !Prefs.isSwitchedOff("DICT"),
+              microphonePermission() == .authorized else { return }
+        let clean = prefs.bool(forKey: Prefs.clean)
+        audio.async { [isolatedMicrophone] in isolatedMicrophone.prepare(clean: clean) }
     }
 
     func prepareNextAppleSession() {
@@ -109,25 +113,35 @@ struct Word {
         }
         guard started == nil, finishingSession == nil, preparedApple == nil else { return }
         if let ready {
-            preparedApple = Recognizer.Prepared(locale: ready.0, format: ready.1)
-        } else if discovery == nil, Hardware.canDictate {
-            let probe = Task(priority: .utility) { await Recognizer.setup(fetch: false) }
-            discovery = probe
-            Task {
-                let available = await probe.value
-                discovery = nil
-                guard !shuttingDown, let available else { return }
-                ready = available
-                prepareNextAppleSession()
-            }
+            preparedApple = Recognizer.Prepared(ready)
+        } else if Hardware.canDictate { discoverAppleModel() }
+    }
+
+    private func discoverAppleModel() {
+        guard discovery == nil, !shuttingDown else { return }
+        discovery = Task(priority: .userInitiated) {
+            let available = await Recognizer.setup(fetch: true)
+            discovery = nil
+            ready = available
+            let waiting = discoveryWaiters.values
+            discoveryWaiters.removeAll()
+            for waiter in waiting { waiter.resume(returning: available) }
+            if available != nil { prepareNextAppleSession() }
         }
     }
 
-    private func findAppleModel() async -> (Locale, AVAudioFormat)? {
+    private func findAppleModel() async -> Recognizer.Configuration? {
         if let ready { return ready }
-        if let discovery, let available = await discovery.value { return available }
-        guard !Task.isCancelled else { return nil }
-        return await Recognizer.setup(fetch: true)
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { reply in
+                guard !Task.isCancelled, !shuttingDown else { reply.resume(returning: nil); return }
+                discoveryWaiters[id] = reply
+                discoverAppleModel()
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.discoveryWaiters.removeValue(forKey: id)?.resume(returning: nil) }
+        }
     }
 
     /// The key in the panel, a press on the strip, or the global shortcut.
@@ -145,6 +159,7 @@ struct Word {
 
     /// A hidden shortcut can no longer stop the microphone, especially when Incognito hides the strip.
     func switchedOff() {
+        audio.async { [isolatedMicrophone] in isolatedMicrophone.discardStandby() }
         preparedApple = nil
         restartRequested = false
         cancelStart()
@@ -175,20 +190,6 @@ struct Word {
             return
         default: return say("NEEDS MICROPHONE")
         }
-        if selection == .apple, ready == nil {
-            // Not ready at launch: this Mac has no speech model yet, so macOS fetches it from Apple now.
-            say("GETTING SPEECH MODEL")
-            preparingStart = Task {
-                guard !Task.isCancelled else { return }
-                let available = await findAppleModel()
-                guard !Task.isCancelled else { return }
-                if let available { ready = available }
-                preparingStart = nil
-                if selected == .apple, ready == nil { say("NO SPEECH MODEL") } else { start() }
-            }
-            return
-        }
-
         let generation = UUID()
         sessionID = generation
         let recognizer = MicrophoneSession(update: { [weak self] text, final in
@@ -220,17 +221,17 @@ struct Word {
             let shared = await Task.detached(priority: .userInitiated, operation: microphoneInUse).value
             guard !Task.isCancelled, sessionID == generation, self.recognizer === recognizer else { return }
             preparingInput = nil
-            let muted = applyMuting(sharedInput: shared)
+            _ = applyMuting(sharedInput: shared)
             let clean = !shared && (NSApp.delegate as? AppDelegate)?.tools.isRecording != true && UserDefaults.standard.bool(forKey: Prefs.clean)
             let engine = fresh()
             let canceled = OSAllocatedUnfairLock(initialState: false)
             openingEngine = canceled
-            let isolate = clean && muted && !isolationFailed
+            let isolate = usesSystemInput && !shared && (NSApp.delegate as? AppDelegate)?.tools.isRecording != true && !isolationFailed
             audio.async { [isolatedMicrophone, loudness, openMicrophone] in
                 guard !canceled.withLock({ $0 }) else { return }
                 if isolate {
                     do {
-                        let close = try isolatedMicrophone.open(shouldStart: { !canceled.withLock { $0 } }, receive: { sound in
+                        let close = try isolatedMicrophone.open(clean: clean, shouldStart: { !canceled.withLock { $0 } }, receive: { sound in
                             Self.receive(sound, into: recognizer, loudness: loudness)
                         }, routeChanged: {
                             Task { @MainActor in
@@ -279,7 +280,7 @@ struct Word {
         // A headset can change the default output as the microphone opens. Keep the old output
         // quiet while applying the same decision to the new route.
         let muted = applyMuting(sharedInput: sharedMicrophone)
-        if isolated, isolationFailed || !muted || routeChangedWhileOpening { return changed(engine, silent: true) }
+        if isolated, isolationFailed || routeChangedWhileOpening { return changed(engine, silent: true) }
         if initial, !muted, !incognito { Sound.listen.play() }
         if UserDefaults.standard.bool(forKey: Prefs.hear) { startMacSound() }
     }
@@ -297,11 +298,7 @@ struct Word {
         guard started != nil else { return }
         if preparingInput != nil { applyMuting(sharedInput: true) }
         else {
-            let shared = microphoneInUse()
-            let muted = applyMuting(sharedInput: shared)
-            if usingIsolation, !muted, !shared, (NSApp.delegate as? AppDelegate)?.tools.isRecording != true, let engine {
-                changed(engine, silent: true)
-            }
+            _ = applyMuting(sharedInput: microphoneInUse())
         }
     }
 
@@ -310,8 +307,7 @@ struct Word {
         guard enabled else { MacSound.stop(); updateMuting(); return }
         _ = muteOutput(false)
         MacSound.ask()
-        if usingIsolation, let engine { changed(engine, silent: true) }
-        else if started != nil, engine?.isRunning == true { startMacSound() }
+        if started != nil, usingIsolation || engine?.isRunning == true { startMacSound() }
     }
 
     private func startMacSound() {
@@ -351,8 +347,14 @@ struct Word {
             try session.use { update, failed in
                 switch model {
                 case .apple:
-                    guard let ready else { throw CocoaError(.featureUnsupported) }
-                    let prepared = preparedApple ?? Recognizer.Prepared(locale: ready.0, format: ready.1)
+                    guard let ready else {
+                        return PreparingAppleSpeech(prepare: { [weak self] in
+                            guard let self, let available = await self.findAppleModel() else { throw Scribe.Failure.said("No Apple speech model available") }
+                            try Task.checkCancellation()
+                            return Recognizer.Prepared(available)
+                        }, update: update, failed: failed)
+                    }
+                    let prepared = preparedApple ?? Recognizer.Prepared(ready)
                     preparedApple = nil
                     return Recognizer(prepared: prepared, update: update, failed: failed)
                 case .local(let local):
@@ -605,6 +607,10 @@ struct Word {
         guard !shuttingDown else { return }
         shuttingDown = true
         discovery?.cancel()
+        let waiting = discoveryWaiters.values
+        discoveryWaiters.removeAll()
+        for waiter in waiting { waiter.resume(returning: nil) }
+        audio.async { [isolatedMicrophone] in isolatedMicrophone.discardStandby() }
         preparedApple = nil
         restartRequested = false
         cancelStart()

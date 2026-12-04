@@ -27,3 +27,7 @@ open-source projects. Thank you to everyone who made them.
 
 No code from these projects was found in Notch, but no line-by-line comparison was made. The names and
 signatures of macOS functions are facts about macOS, not anyone's code.
+
+## Speech decoders
+
+Notch includes arm64 builds of the Whisper and Parakeet command-line decoders from whisper.cpp 1.9.5. The license notices ship in the application bundle. [whisper.cpp](https://github.com/ggml-org/whisper.cpp/tree/v1.9.5)

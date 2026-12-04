@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 /// Moves other apps' windows, minimises and closes them, and takes them into and out of the Mac's own full screen,
 /// all through Accessibility. An app may take its time to answer, so all of it runs here, on a queue of its own:
@@ -7,6 +8,7 @@ import AppKit
 enum Windows {
     private static let queue = DispatchQueue(label: "notch.windows", qos: .userInteractive)
     private static let limit: Float = 0.3    // seconds an app gets to answer; a busy app is not waited for
+    private static let lastGesture = OSAllocatedUnfairLock<UUID?>(initialState: nil)
     private static let glance: Float = 0.1   // the same for a look while Notch waits on a window
     private static let requests: WindowRequests = WindowRequests { id in
         queue.async { if !requests.contains(id) { changing[id] = nil } }
@@ -54,6 +56,8 @@ enum Windows {
 
     /// Sends `target` to `place`. `room` is the usable part of the screen the fingers were on, `lifted` when they came up.
     static func send(_ target: Target, to place: Place, pointer: CGPoint = .zero, room: CGRect, lifted: Double, haptic: SnapHaptic = SnapHaptic()) {
+        let gesture = UUID()
+        lastGesture.withLock { $0 = gesture }
         let request = requests.begin(target.number)
         queue.async {
             let app = AXUIElementCreateApplication(target.app)
@@ -77,6 +81,14 @@ enum Windows {
                     return
                 }
                 let job = Job(target: target, place: place, pointer: pointer, lifted: lifted, request: request, haptic: haptic, room: room, app: app, window: window)
+                if place != .minimize && place != .close, request.current, lastGesture.withLock({ $0 == gesture }) {
+                    // AX position and size do not activate an app or change the order of sibling windows.
+                    if NSWorkspace.shared.frontmostApplication?.processIdentifier != target.app {
+                        _ = app.set(kAXFrontmostAttribute, kCFBooleanTrue)
+                    }
+                    _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                    if window.settable(kAXMainAttribute) { _ = window.set(kAXMainAttribute, kCFBooleanTrue) }
+                }
                 // The explicit sideways follow-up can reverse entry as soon as the exact window reports full screen.
                 // Other swipes finish a pending transition before applying their action.
                 if !target.followingEntry, let change = changing[request.id], CACurrentMediaTime() - change.since < 3 {

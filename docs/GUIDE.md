@@ -26,10 +26,11 @@ Back to the [front page](../README.md).
   SHOW. TRANSCRIBE → MODEL shows which model will run. Scribe is the default and reports its own model name.
   The progress strip shows the active model while it works. For local recordings you can also choose an OpenAI
   Whisper or NVIDIA Parakeet model with weights compatible with the corresponding whisper.cpp command.
-  Notch lists compatible model filenames in `~/whisper-models/`. Use **Choose model file** for weights elsewhere.
-  These choices need `whisper-cli` or `parakeet-cli` and `ffmpeg` in a Homebrew bin directory.
+  Select **Download Whisper Base** (148 MB) or **Download Parakeet TDT v3** (669 MB). Notch shows progress, verifies
+  the weights and selects the model. Both speech menus share the installed weights. The app includes both decoders.
+  Notch also lists compatible models in `~/whisper-models/`. Use **Choose model file** for weights elsewhere.
   Scribe handles links, playlists and speaker labels. Live **DICTATE** has its own chooser under **SET → Speech → Dictation → Model**.
-  Apple SpeechTranscriber previews words as you speak. Scribe and local Whisper or Parakeet weights start decoding
+  Apple Dictation previews words as you speak. Scribe and local Whisper or Parakeet weights start decoding
   after a 1.2-second pause. Once a phrase reaches eight seconds, a 0.6-second pause is enough. Stopping sends the remaining speech for decoding. The microphone closes immediately. You can cancel
   processing with the shortcut or the CANCEL key. The result goes to the clipboard if focus has moved.
   Local models use private temporary audio files that Notch removes when decoding finishes or is cancelled.
@@ -46,8 +47,8 @@ Back to the [front page](../README.md).
 - **Hyper Key.** Hold Caps Lock with another key, and it counts as Control, Option, Shift and Command at
   once. No app uses that combination, so every Caps Lock shortcut is yours. Off at first.
 - **Window Snapping.** Two fingers on a window's title bar: left or right for half the screen, diagonally for a
-  quarter, up to fill the desktop immediately, down to minimise. To enter native full screen, keep your fingers down and push upward again. A fresh upward swipe on an already-filled title bar also enters full screen. The green outline confirms the second push and the window enters full screen immediately. Pinch to close. A dashed outline shows
-  the destination on your desktop. When a snap lands, a supported trackpad gives one light click per gesture. You can turn this off in **Settings → Window Snapping → Trackpad Feedback**. Lift for a desktop placement and the outline settles
+  quarter, up to fill the desktop immediately, down to minimise. To enter native full screen, continue upward with both fingers still down. A fresh upward swipe on an already-filled title bar also enters full screen. The green outline confirms the second push and the window enters full screen immediately. Pinch to close. A dashed outline shows
+  the destination on your desktop. The window you snap comes to the front. When a snap lands, a supported trackpad gives one light click per gesture. You can turn this off in **Settings → Window Snapping → Trackpad Feedback**. Lift for a desktop placement and the outline settles
   into place. Full screen uses green, minimise uses yellow, and close outlines the window in red. Reduce Motion keeps
   the preview static. In Settings → Window Snapping, click the illustrated desktop, move the pointer to preview a
   placement, then click again to snap the sample. You can also practice with two fingers on the sample’s title bar.
@@ -171,10 +172,10 @@ Good to know:
 ## Privacy
 
 - **Release checks.** A separate updater requests public release metadata and signed downloads from GitHub. GitHub sees the connection and the updater’s user agent. Captures, transcripts and diagnostics stay on your Mac. Automatic Updates can be turned off in Settings → System.
-- **Everything runs on your Mac:** text reading with Apple's Vision, dictation with Apple SpeechTranscriber, Parakeet or Whisper,
+- **Everything runs on your Mac:** text reading with Apple's Vision, dictation with Apple DictationTranscriber or SpeechTranscriber, Parakeet or Whisper,
   recording with your Mac's own video encoder.
-- **One download, by macOS.** The first dictation may say GETTING SPEECH MODEL: macOS fetches Apple's speech model
-  for your language, from Apple. Your voice stays on your Mac.
+- **Speech models.** macOS prepares Apple’s model for your language when Apple Speech is selected. Choosing a downloadable
+  Whisper or Parakeet model fetches its public weights from Hugging Face once. Your voice stays on your Mac.
 - **One more, when you ask: a link.** TRANSCRIBE with a link hands that link to Scribe, a separate app, which fetches
   the video's sound from its site with yt-dlp. The site sees that request, as it would from a browser. The words are
   then worked out on your Mac, and nothing is uploaded. A file on your Mac is never sent anywhere. The transcription tool starts Scribe and reads its output locally. (The first time ever, Scribe fetches its

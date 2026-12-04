@@ -3,6 +3,12 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.42 - 2026-12-04
+
+- Dictate prepares its input queue while idle and starts the microphone on the shortcut. On a cold start, capture can begin while Apple Speech gets ready. The listening indicator follows the first audio buffer. Apple Dictation prefers the on-device dictation engine for earlier live words and can fall back to SpeechTranscriber.
+- Select **Download Whisper Base** or **Download Parakeet TDT v3** in either Speech model menu. Notch verifies the download, selects it and runs the bundled decoder locally. Existing model files still work.
+- Snapping brings the selected window to the front. From a half-width window, a short upward swipe fills the desktop and continuing upward in the same gesture enters native full screen.
+
 ## 0.10.41 - 2026-12-04
 
 ### Changed

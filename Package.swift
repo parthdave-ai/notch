@@ -55,6 +55,7 @@ let logic = [
     "App/Launch.swift",            // only the warm helper's rule is tested: nothing is started or looked up
     "Transcribe/Link.swift",
     "Transcribe/RecordingModel.swift",
+    "Transcribe/SpeechModelAsset.swift",
     "Transcribe/FileTranscriber.swift",
     "Transcribe/Transcript.swift",
     "Transcribe/Scribe.swift",     // only how its lines are read is tested: Scribe's program is never started

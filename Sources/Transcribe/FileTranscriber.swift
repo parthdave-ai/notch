@@ -5,7 +5,7 @@ import AVFoundation
 /// Local models with whisper.cpp's text-file interface. Each job owns its PCM and output files.
 struct FileTranscriber: RecordingTranscriber {
     let model: RecordingModel
-    var toolDirectories = [URL(filePath: "/opt/homebrew/bin"), URL(filePath: "/usr/local/bin")]
+    var toolDirectories = [Bundle.main.bundleURL.appending(path: "Contents/Helpers/Speech"), URL(filePath: "/opt/homebrew/bin"), URL(filePath: "/usr/local/bin")]
     let supportsLinks = false, supportsSpeakers = false
     private var command: String { model.engine == .parakeet ? "parakeet-cli" : "whisper-cli" }
 
@@ -15,7 +15,7 @@ struct FileTranscriber: RecordingTranscriber {
     }
 
     var setupIssue: String? {
-        dictationSetupIssue ?? (executable("ffmpeg") == nil ? "INSTALL FFMPEG" : nil)
+        dictationSetupIssue
     }
 
     var dictationSetupIssue: String? {
@@ -28,21 +28,59 @@ struct FileTranscriber: RecordingTranscriber {
     func transcribe(_ input: String, speakers: Bool, progress: @escaping @MainActor (Scribe.Line.Progress) -> Void) async throws -> Transcript {
         guard input.hasPrefix("/") else { throw Scribe.Failure.said("Links need the Scribe model") }
         if let issue = setupIssue { throw Scribe.Failure.said(issue) }
-        guard let decoder = executable("ffmpeg") else {
-            throw Scribe.Failure.said("Local transcription tools unavailable")
-        }
         let directory = FileManager.default.temporaryDirectory.appending(path: "notch-asr-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { try? FileManager.default.removeItem(at: directory) }
         let wav = directory.appending(path: "audio.wav")
         let source = URL(filePath: input), title = source.deletingPathExtension().lastPathComponent
         await progress(.init(stage: 1, fraction: nil, title: title))
-        let mapping = await Self.audioMapping(for: source)
-        try await LocalSpeechProcess().run(decoder, ["-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-i", input] + mapping +
-                                                   ["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav.path],
-                                         failure: "Could not read audio from this file")
+        if let decoder = executable("ffmpeg") {
+            let mapping = await Self.audioMapping(for: source)
+            try await LocalSpeechProcess().run(decoder, ["-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-i", input] + mapping +
+                                               ["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav.path],
+                                               failure: "Could not read audio from this file")
+        } else if #available(macOS 26, *) {
+            try await Self.decodeAudio(source, to: wav)
+        } else { throw Scribe.Failure.said("This audio format needs ffmpeg") }
         await progress(.init(stage: 4, fraction: nil, title: title))
         return try await recognize(wav, in: directory, title: title)
+    }
+
+    /// A clean Mac can transcribe its recordings without a separate media converter.
+    @available(macOS 26, *)
+    static func decodeAudio(_ source: URL, to wav: URL) async throws {
+        let asset = AVURLAsset(url: source)
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        guard let first = tracks.first else { throw Scribe.Failure.said("This file has no audio track") }
+        var selected = [first]
+        if tracks.count > 1, try await !asset.load(.availableMediaCharacteristicsWithMediaSelectionOptions).contains(.audible) {
+            var enabled: [AVAssetTrack] = []
+            for track in tracks where try await track.load(.isEnabled) { enabled.append(track) }
+            if !enabled.isEmpty { selected = enabled }
+        }
+        let reader = try AVAssetReader(asset: asset)
+        let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: true)!
+        let output = AVAssetReaderAudioMixOutput(audioTracks: selected, audioSettings: pcm.settings)
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { throw Scribe.Failure.said("Cannot read this audio format") }
+        let provider = reader.outputProvider(for: output)
+        let file = try AVAudioFile(forWriting: wav, settings: pcm.settings, commonFormat: .pcmFormatInt16, interleaved: true)
+        try reader.start()
+        defer { reader.cancelReading() }
+        while let piece = try await provider.next() {
+            try Task.checkCancellation()
+            try piece.withUnsafeSampleBuffer { sample in
+                let count = CMSampleBufferGetNumSamples(sample)
+                guard count > 0, let buffer = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(count)) else { return }
+                buffer.frameLength = AVAudioFrameCount(count)
+                guard CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(count), into: buffer.mutableAudioBufferList) == noErr else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                try file.write(from: buffer)
+            }
+        }
+        try Task.checkCancellation()
+        guard reader.status == .completed else { throw reader.error ?? CocoaError(.fileReadCorruptFile) }
     }
 
     /// Notch recordings can have two simultaneously enabled tracks: Mac audio and microphone.

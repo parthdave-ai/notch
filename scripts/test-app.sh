@@ -32,6 +32,7 @@ while IFS= read -r -d '' source; do
     [[ "$source" == "Sources/App/main.swift" ]] || sources+=("$source")
 done < <(find Sources -name '*.swift' -print0)
 target=$(plutil -extract LSMinimumSystemVersion raw Resources/Info.plist)
+scripts/bundle-speech.sh "$app" "$target"
 swiftc -O -whole-module-optimization -warnings-as-errors -swift-version 5 -target "arm64-apple-macos$target" \
     "${sources[@]}" Tests/AppIntegration/*.swift -o "$app/Contents/MacOS/Integration"
 codesign --force --sign - "$app"

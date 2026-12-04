@@ -11,7 +11,7 @@ function windows() {
   if (!bay || !map || !scr || !tp) return;
   const cv = $('.wn-sheet', scr), win = $('.wn-win', scr), ptr = $('.wn-ptr', scr), outline = $('.wn-outline', scr), dock = $('.wn-dock', scr), dockMin = $('.wn-dock-min', scr);
   const fingers = $$('.wn-finger', tp), dots = fingers.map(f => $('.wn-dot', f)), trails = fingers.map(f => $('.wn-trail', f));
-  const ring = $('.wn-ring', tp), hold = $('.wn-hold', tp), holdArc = $('circle', hold);
+  const ring = $('.wn-ring', tp);
   const keys = $$('.wn-key', map), stepEls = $$('.step', bay);
   const nowPic = $('.wn-now .wn-pic', root), nowName = $('.wn-now b', root), nowHow = $('.wn-now > span:last-child', root), sayEl = $('[aria-live]', bay);
   const touchy = () => (touch && touch()) || matchMedia('(pointer: coarse)').matches;
@@ -160,12 +160,7 @@ function windows() {
     void tp.offsetWidth;
     ring.classList.add('is-go');
   }
-  function rest(ms) {   // the fingers hold still on "fill" for a moment
-    place(hold, middle());
-    holdArc.style.setProperty('--wt', ms + 'ms');
-    hold.classList.add('is-on');
-  }
-  function lift() { tp.classList.remove('is-down'); hold.classList.remove('is-on'); }
+  function lift() { tp.classList.remove('is-down'); }
 
   /* ---------- one gesture ---------- */
   // The window back where a swipe can show something: out of the Dock, out of full screen, a new one after a close, or
@@ -214,15 +209,12 @@ function windows() {
     const first = p.id === 'full' ? P.fill : p;
     stepTo(3, ms * .6 + 700 * k + (p.id === 'full' ? 1580 * k : 0));
     preview(first);
-    await wait(ms * .6 + 700 * k);
+    await wait(ms * .6 + (p.id === 'full' ? 0 : 700 * k));
     if (p.id === 'full') {   // Fill lands during the same gesture before the further push selects full screen.
-      rest(460 * k);
+      const push = 460 * k;
+      go(travel(p, 2), push);
       await land(first, wait);
       landingClick();
-      await wait(380 * k);
-      const push = 260 * k;
-      go(travel(p, 2), push); await wait(push * .45);
-      hold.classList.remove('is-on');
       preview(p);
       await wait(push * .55 + 760 * k);
     }

@@ -79,16 +79,20 @@ final class DictationVoiceIsolation {
 
 /// Its standby effect is accessed on Dictation's serial open/close queue. The microphone only opens on demand.
 final class IsolatedMicrophone: @unchecked Sendable {
-    private var standby: DictationVoiceIsolation?
-    func prepare() { if standby == nil { standby = try? DictationVoiceIsolation() } }
+    private var standby: Capture?
+    func prepare(clean: Bool) {
+        if let standby, (standby.filter != nil) != clean { discardStandby() }
+        if standby == nil { standby = try? Capture(clean: clean) }
+    }
+    func discardStandby() { standby?.dispose(); standby = nil }
 
-    func open(shouldStart: @escaping @Sendable () -> Bool, receive: @escaping @Sendable (AVAudioPCMBuffer) -> Void,
+    func open(clean: Bool, shouldStart: @escaping @Sendable () -> Bool, receive: @escaping @Sendable (AVAudioPCMBuffer) -> Void,
               routeChanged: @escaping @Sendable () -> Void, failed: @escaping @Sendable (Error) -> Void) throws -> Dictation.CloseMicrophone {
-        let filter = try standby ?? DictationVoiceIsolation()
-        standby = nil
         guard shouldStart() else { throw CancellationError() }
-        let capture = try Capture(filter: filter, receive: receive, routeChanged: routeChanged, failed: failed)
-        do { try capture.start(shouldStart: shouldStart) }
+        if let standby, standby.device != (try? AudioHardwareSystem.shared.defaultInputDevice?.id) || (standby.filter != nil) != clean { discardStandby() }
+        let capture = try standby ?? Capture(clean: clean)
+        standby = nil
+        do { try capture.start(shouldStart: shouldStart, receive: receive, routeChanged: routeChanged, failed: failed) }
         catch { capture.dispose(); throw error }
         return { capture.close() }
     }
@@ -96,28 +100,34 @@ final class IsolatedMicrophone: @unchecked Sendable {
     /// Start, dispose and close run on the owner's serial lifecycle queue. Only callbacks use the scratch buffer and stopped flag.
     private final class Capture: @unchecked Sendable {
         let callbacks = DispatchQueue(label: "notch.dictation.input", qos: .userInteractive)
-        let filter: DictationVoiceIsolation
+        let filter: DictationVoiceIsolation?
         let samples: AVAudioPCMBuffer
-        let receive: @Sendable (AVAudioPCMBuffer) -> Void
-        let failed: @Sendable (Error) -> Void
-        let changed: AudioObjectPropertyListenerBlock
+        let device: AudioObjectID?
+        private var receive: @Sendable (AVAudioPCMBuffer) -> Void = { _ in }
+        private var failed: @Sendable (Error) -> Void = { _ in }
+        private var changed: AudioObjectPropertyListenerBlock = { _, _ in }
         private let system = AudioObjectID(kAudioObjectSystemObject)
+        private var direct: DirectDictationInput?
         private var queue: AudioQueueRef?
         private var routes: [AudioObjectPropertyAddress] = []
         private var stopped = false
 
-        init(filter: DictationVoiceIsolation, receive: @escaping @Sendable (AVAudioPCMBuffer) -> Void,
-             routeChanged: @escaping @Sendable () -> Void, failed: @escaping @Sendable (Error) -> Void) throws {
-            self.filter = filter
-            self.receive = receive
-            self.failed = failed
-            changed = { _, _ in routeChanged() }
+        init(clean: Bool) throws {
+            device = try AudioHardwareSystem.shared.defaultInputDevice?.id
+            filter = clean ? try DictationVoiceIsolation() : nil
             guard let buffer = AVAudioPCMBuffer(pcmFormat: DictationVoiceIsolation.format, frameCapacity: DictationVoiceIsolation.framesPerBuffer)
             else { throw CocoaError(.featureUnsupported) }
             samples = buffer
+            direct = DirectDictationInput(device: device, worker: callbacks, receive: { [weak self] in self?.deliver($0) },
+                                          failed: { [weak self] in self?.failed(CocoaError(.featureUnsupported)) })
+            if direct == nil {
+                do { try prepareQueue() } catch { dispose(); throw error }
+            }
         }
 
-        func start(shouldStart: @Sendable () -> Bool) throws {
+        deinit { dispose() }
+
+        private func prepareQueue() throws {
             var description = DictationVoiceIsolation.format.streamDescription.pointee
             // AudioQueue accepts interleaved PCM. With one channel the memory layout is identical.
             description.mFormatFlags &= ~kAudioFormatFlagIsNonInterleaved
@@ -125,11 +135,6 @@ final class IsolatedMicrophone: @unchecked Sendable {
                 self?.hear(buffer, on: queue)
             })
             guard let queue else { throw CocoaError(.featureUnsupported) }
-            for selector in [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice] {
-                var route = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-                try checkAudioStatus(AudioObjectAddPropertyListenerBlock(system, &route, callbacks, changed))
-                routes.append(route)
-            }
             let bytes = samples.frameCapacity * description.mBytesPerFrame
             for _ in 0..<6 {
                 var buffer: AudioQueueBufferRef?
@@ -137,8 +142,30 @@ final class IsolatedMicrophone: @unchecked Sendable {
                 guard let buffer else { throw CocoaError(.featureUnsupported) }
                 try checkAudioStatus(AudioQueueEnqueueBuffer(queue, buffer, 0, nil))
             }
+        }
+
+        func start(shouldStart: @Sendable () -> Bool, receive: @escaping @Sendable (AVAudioPCMBuffer) -> Void,
+                   routeChanged: @escaping @Sendable () -> Void, failed: @escaping @Sendable (Error) -> Void) throws {
+            self.receive = receive
+            self.failed = failed
+            changed = { _, _ in routeChanged() }
+            for selector in [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice] {
+                var route = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+                try checkAudioStatus(AudioObjectAddPropertyListenerBlock(system, &route, callbacks, changed))
+                routes.append(route)
+            }
             guard shouldStart() else { throw CancellationError() }
+            if direct?.start() == true { return }
+            direct = nil
+            if queue == nil { try prepareQueue() }
+            guard let queue, shouldStart() else { throw CancellationError() }
             try checkAudioStatus(AudioQueueStart(queue, nil))
+        }
+
+        private func deliver(_ buffer: AVAudioPCMBuffer) {
+            guard !stopped else { return }
+            do { receive(try filter?.process(buffer) ?? buffer) }
+            catch { stopped = true; failed(error) }
         }
 
         private func hear(_ buffer: AudioQueueBufferRef, on queue: AudioQueueRef) {
@@ -149,7 +176,7 @@ final class IsolatedMicrophone: @unchecked Sendable {
                 samples.frameLength = bytes / stride
                 if bytes > 0 { memcpy(samples.floatChannelData![0], buffer.pointee.mAudioData, Int(bytes)) }
                 try checkAudioStatus(AudioQueueEnqueueBuffer(queue, buffer, 0, nil))
-                if bytes > 0 { receive(try filter.process(samples)) }
+                if bytes > 0 { deliver(samples) }
             } catch {
                 stopped = true
                 failed(error)
@@ -159,6 +186,8 @@ final class IsolatedMicrophone: @unchecked Sendable {
         func dispose() {
             for var route in routes { AudioObjectRemovePropertyListenerBlock(system, &route, callbacks, changed) }
             routes.removeAll()
+            direct?.stop()
+            direct = nil
             guard let queue else { return }
             callbacks.sync { stopped = true }
             AudioQueueDispose(queue, true)
@@ -167,7 +196,7 @@ final class IsolatedMicrophone: @unchecked Sendable {
 
         func close() {
             dispose()
-            do { try filter.finish(receive) }
+            do { try filter?.finish(receive) }
             catch { failed(error) }
         }
     }

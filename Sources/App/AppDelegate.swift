@@ -83,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// or compression under way is stopped.
     func applicationWillTerminate(_: Notification) {
         updates.stop()
+        SpeechModelDownloads.shared.cancel()
         dictation.shutdown()
         Clipboard.relinquish()
         Hyper.stop()

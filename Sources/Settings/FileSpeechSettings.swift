@@ -20,6 +20,8 @@ struct FileSpeechSettings: View {
                         }
                     }
                     Divider()
+                    SpeechDownloadOptions(installed: installed) { model in select(model) }
+                    Divider()
                     ForEach([RecordingModel.Engine.whisper, .parakeet], id: \.self) { engine in
                         Button("Choose " + engine.name + " model file…") { transcribe.chooseWeights(for: engine, onSelect: select) }
                     }
@@ -29,6 +31,7 @@ struct FileSpeechSettings: View {
                 .help(transcribe.model.label(scribeName: transcribe.scribeName))
                 .accessibilityLabel("File transcription model, " + transcribe.model.label(scribeName: transcribe.scribeName))
             }
+            SpeechDownloadStatus()
             if let issue { Text(issue).foregroundStyle(amber).lineLimit(nil) }
             if transcribe.model.provider.supportsSpeakers {
                 Toggle("Identify speakers", isOn: $speakers).toggleStyle(.switch)
@@ -37,7 +40,7 @@ struct FileSpeechSettings: View {
             }
         }
         .padding(.horizontal, 8)
-        .task {
+        .task(id: SpeechModelDownloads.shared.revision) {
             let models = await RecordingModel.installed()
             guard !Task.isCancelled else { return }
             installed = models
@@ -52,6 +55,7 @@ struct FileSpeechSettings: View {
     }
 
     private func select(_ model: RecordingModel) {
+        SpeechModelDownloads.shared.cancel()
         issue = model.provider.setupIssue
         if issue == nil { transcribe.select(model) }
     }

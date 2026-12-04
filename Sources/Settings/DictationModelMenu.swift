@@ -24,6 +24,8 @@ struct DictationModelMenu: View {
                     option(.local(.scribe))
                     ForEach(fileModels, id: \.self) { model in option(.local(model)) }
                     Divider()
+                    SpeechDownloadOptions(installed: installed) { model in select(.local(model)) }
+                    Divider()
                     ForEach([RecordingModel.Engine.whisper, .parakeet], id: \.self) { engine in
                         Button("Choose " + engine.name + " model file…") {
                             (NSApp.delegate as? AppDelegate)?.transcribe.chooseWeights(for: engine) { select(.local($0)) }
@@ -35,10 +37,11 @@ struct DictationModelMenu: View {
                 .accessibilityLabel("Dictation model, " + modelLabel)
                 .help(listening == nil ? "Choose the dictation model" : "Change the model while listening")
             }
+            SpeechDownloadStatus()
             if let issue { Text(issue).font(mono(10)).foregroundStyle(amber).lineLimit(nil) }
         }
         .padding(.horizontal, 8).padding(.bottom, 4)
-        .task {
+        .task(id: SpeechModelDownloads.shared.revision) {
             let models = await RecordingModel.installed()
             guard !Task.isCancelled else { return }
             installed = models
@@ -65,6 +68,7 @@ struct DictationModelMenu: View {
     }
 
     private func select(_ model: DictationModel) {
+        SpeechModelDownloads.shared.cancel()
         if case .local(let recording) = model, let problem = recording.provider.dictationSetupIssue { issue = problem; return }
         issue = nil
         if let listening { listening.switchModel(to: model) }

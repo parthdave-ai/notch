@@ -32,13 +32,13 @@ struct GestureFailure: LocalizedError {
         return !window.styleMask.contains(.fullScreen) && abs(f.minX-r.minX) <= 2 && abs(f.maxX-r.maxX) <= 2
             && abs(f.minY-r.minY) <= 2 && abs(f.maxY-r.maxY) <= 2
     }
-    func assertOwns(_ point: CGPoint) throws {
+    func assertOwns(_ point: CGPoint, frontPID: pid_t = getpid()) throws {
         let entries = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] ?? []
         let hit = entries.first { item in
             item[kCGWindowLayer] as? Int == 0 &&
                 (item[kCGWindowBounds] as? NSDictionary).flatMap(CGRect.init(dictionaryRepresentation:))?.contains(point) == true
         }
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == getpid(),
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == frontPID,
               hit?[kCGWindowNumber] as? Int == window.windowNumber else { throw GestureFailure("The temporary window lost focus or is obscured.") }
     }
     func waitFor(_ name: String, _ observed: @MainActor () -> Bool) async throws {
@@ -95,6 +95,57 @@ struct GestureFailure: LocalizedError {
     scroll(.ended, at: point)
     try await reset()
 
+    // Two tiled windows of the same application. The left one owns keyboard focus when the right one is swiped.
+    let room = screen.visibleFrame
+    let left = NSWindow(contentRect: original, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    left.isReleasedWhenClosed = false
+    defer { left.close() }
+    let half = floor(room.width / 2)
+    window.setFrame(CGRect(x: room.minX + half, y: room.minY, width: room.width - half, height: room.height), display: true)
+    left.setFrame(CGRect(x: room.minX, y: room.minY, width: half, height: room.height), display: true)
+    left.makeKeyAndOrderFront(nil)
+    try await Task.sleep(for: .milliseconds(250))
+    point = titlePoint()
+    try startUp(at: point)
+    try await waitFor("Filling the right tile brings it above the previously focused left window") {
+        filled() && window.isMainWindow && (try? assertOwns(CGPoint(x: room.minX + half / 2, y: point.y + 80))) != nil
+    }
+    scroll(.ended, at: point)
+    try await reset()
+
+    window.setFrame(CGRect(x: room.minX + half, y: room.minY, width: room.width - half, height: room.height), display: true)
+    left.makeKeyAndOrderFront(nil)
+    try await Task.sleep(for: .milliseconds(300))
+    point = titlePoint()
+    try startUp(at: point)
+    try await Task.sleep(for: .milliseconds(8))
+    scroll(.changed, dy: -11, at: point)
+    try await Task.sleep(for: .milliseconds(8))
+    scroll(.changed, dy: -13, at: point)
+    try await waitFor("One fast continuous upward swipe takes the right tile into its own full-screen Space") { window.styleMask.contains(.fullScreen) }
+    scroll(.ended, at: point)
+    try await reset()
+    left.orderOut(nil)
+
+    window.setFrame(CGRect(x: room.minX + half, y: room.minY, width: room.width - half, height: room.height), display: true)
+    let neighbor = Process()
+    let program = URL(filePath: CommandLine.arguments[0]).standardizedFileURL
+    neighbor.executableURL = program.pathExtension == "swift" ? URL(filePath: "/usr/bin/swift") : program
+    neighbor.arguments = (program.pathExtension == "swift" ? [program.path] : []) + ["--neighbor"]
+    try neighbor.run()
+    defer { if neighbor.isRunning { neighbor.terminate() } }
+    try await waitFor("A second test application is frontmost") { NSWorkspace.shared.frontmostApplication?.processIdentifier == neighbor.processIdentifier }
+    point = titlePoint()
+    try assertOwns(point, frontPID: neighbor.processIdentifier)
+    scroll(.began, at: point)
+    scroll(.changed, dy: -23, at: point)
+    scroll(.ended, at: point)
+    try await waitFor("Filling a background app’s right tile activates it above the other app") {
+        filled() && (try? assertOwns(CGPoint(x: room.minX + half / 2, y: point.y + 80))) != nil
+    }
+    if neighbor.isRunning { neighbor.terminate(); neighbor.waitUntilExit() }
+    try await reset()
+
     window.setFrame(screen.visibleFrame, display: true)
     try await Task.sleep(for: .milliseconds(150))
     point = titlePoint()
@@ -136,8 +187,19 @@ struct GestureFailure: LocalizedError {
 }
 
 let app = NSApplication.shared
-Task { @MainActor in
-    do { try await verifyGestures(); exit(0) }
-    catch { print("FAIL " + error.localizedDescription); exit(1) }
+if CommandLine.arguments.contains("--neighbor") {
+    app.setActivationPolicy(.regular)
+    let room = NSScreen.main!.visibleFrame
+    let left = NSWindow(contentRect: room, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    left.title = "Notch neighboring app verification"
+    left.setFrame(CGRect(x: room.minX, y: room.minY, width: floor(room.width / 2), height: room.height), display: true)
+    left.makeKeyAndOrderFront(nil)
+    app.activate(ignoringOtherApps: true)
+    withExtendedLifetime(left) { app.run() }
+} else {
+    Task { @MainActor in
+        do { try await verifyGestures(); exit(0) }
+        catch { print("FAIL " + error.localizedDescription); exit(1) }
+    }
+    app.run()
 }
-app.run()

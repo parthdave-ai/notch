@@ -103,7 +103,7 @@ enum Hardware {
     /// it runs on; the engine answers for the Mac it is asked on.
     static var canDictate: Bool {
         guard #available(macOS 26, *) else { return false }
-        return SpeechTranscriber.isAvailable
+        return SpeechTranscriber.isAvailable || SFSpeechRecognizer(locale: .current)?.supportsOnDeviceRecognition == true
     }
 
     /// A MacBook can report its internal battery alongside a UPS. Prefer the internal reading,
