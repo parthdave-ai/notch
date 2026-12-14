@@ -55,12 +55,11 @@ import UniformTypeIdentifiers
     var done: String?       // what the notch says for two seconds after the last one: "2,431 WORDS", "10 FILES"
     var near = false        // a recording or a link is being dragged close to the notch
     var over = false { didSet { if over && !oldValue { watchRelease() } } }
-    var video = false       // what is dragged is one video the notch can also compress: it will ask which
+    var video = false       // the drag includes a video that can be compressed
     /// The notch has widened to catch what is being dragged.
     var dropping: Bool { near || over }
 
     @ObservationIgnored var say: (String) -> Void = { _ in }     // shows a short line under the notch
-    @ObservationIgnored var compresses: (NSPasteboard) -> Bool = { _ in false }   // whether a drag carries one video COMPRESS takes (`Shrink.video`)
     @ObservationIgnored private var waiting: [Queued] = []
     @ObservationIgnored private var job: Task<Void, Never>?      // works through `waiting`, one at a time
     var isRunning: Bool { job != nil }
@@ -102,7 +101,7 @@ import UniformTypeIdentifiers
     /// What a channel or a playlist dropped on the notch takes, where nothing can ask how many: Scribe's own usual.
     static let usual = 10
     /// How close to the notch's middle (across) and to the top of the screen (down) a drag is "close", in points.
-    private static let reach = CGSize(width: 230, height: 90)
+    static let reach = CGSize(width: 230, height: 90)
 
     nonisolated init() {}   // nothing to set up, so the app delegate can make one before the app is running
 
@@ -130,19 +129,15 @@ import UniformTypeIdentifiers
     /// Whether TRANSCRIBE can be offered at all: switched on, with the selected engine ready.
     var ready: Bool { !Prefs.isSwitchedOff("SCRIBE") && model.provider.setupIssue == nil }
 
-    /// Whether what `board` carries is something for the notch: video or sound files or a link, to transcribe, or one
-    /// video to compress. Nothing else makes the notch react. When Scribe is not installed yet, a dropped audio file or
-    /// link is still caught so the notch can tell what is needed instead of silently ignoring the drop.
-    func takes(_ board: NSPasteboard) -> Bool {
-        video = compresses(board)
-        return video || (!Prefs.isSwitchedOff("SCRIBE") && !entries(on: board).isEmpty)
+    /// File drops and the video chooser both enter the same queue.
+    @discardableResult func take(_ files: [URL]) -> Bool {
+        add(files.map { .recording($0.path, title: nil) })
     }
 
-    /// What was dragged has been dropped on the notch. False if there was nothing in it to transcribe.
-    func drop(_ board: NSPasteboard) -> Bool {
-        let dropped = entries(on: board)
-        add(dropped)
-        return !dropped.isEmpty
+    func drop(_ item: MediaDrop) -> Bool {
+        if !item.files.isEmpty { return take(item.files) }
+        guard let link = item.link else { return false }
+        return add([Link.isCollection(link) ? .list(link, limit: Transcribe.usual) : .recording(link, title: nil)])
     }
 
     /// STOP TRANSCRIBING, or Notch quitting: ends Scribe's program and forgets what was waiting. Texts already saved stay.
@@ -184,36 +179,27 @@ import UniformTypeIdentifiers
 
     // The work.
 
-    /// The recordings in what `board` carries: the video and sound files among its files or, without any, its link.
-    private func entries(on board: NSPasteboard) -> [Entry] {
-        let carried = (board.readObjects(forClasses: [NSURL.self]) as? [URL]) ?? []
-        let files = carried.filter { $0.isFileURL && Link.isRecording($0) }
-        guard files.isEmpty else { return files.map { .recording($0.path, title: nil) } }
-        guard !carried.contains(where: \.isFileURL),
-              let link = Link.web(in: carried.first?.absoluteString ?? board.string(forType: .string) ?? "") else { return [] }
-        return [Link.isCollection(link) ? .list(link, limit: Transcribe.usual) : .recording(link, title: nil)]
-    }
-
     /// Puts recordings in line and starts on them, unless one is already in hand.
-    private func add(_ entries: [Entry]) {
-        guard !shuttingDown, !entries.isEmpty, !Prefs.isSwitchedOff("SCRIBE") else { return }
+    @discardableResult private func add(_ entries: [Entry]) -> Bool {
+        guard !shuttingDown, !entries.isEmpty, !Prefs.isSwitchedOff("SCRIBE") else { return false }
         let provider = model.provider
-        if let issue = provider.setupIssue { return say(issue) }
+        if let issue = provider.setupIssue { say(issue); return false }
         if !provider.supportsLinks, entries.contains(where: {
             if case .recording(let input, _, _, _) = $0 { return !input.hasPrefix("/") }
             return true
-        }) { return say("CHOOSE SCRIBE FOR LINKS") }
+        }) { say("CHOOSE SCRIBE FOR LINKS"); return false }
         let speakers = provider.supportsSpeakers && UserDefaults.standard.bool(forKey: Prefs.speakers)
         fade?.cancel()
         done = nil
         waiting += entries.map { Queued(entry: $0, model: model, speakers: speakers) }
         if job != nil, !halted {
             working?.count = run.taken + recordingsWaiting   // more for the line: the count beside the name grows
-            return
+            return true
         }
         // The notch shows the work at once, a moment before Scribe says anything.
         if case .recording(let input, _, _, _) = entries[0] { working = Working(stage: Scribe.stage(input.hasPrefix("/") ? 1 : 0), modelName: model.label(scribeName: scribeName), count: recordingsWaiting) } else { working = Working(stage: "READING LIST") }
         if job == nil { begin() }   // a stopped job that is still winding up starts on these itself, in `wrapUp`
+        return true
     }
 
     /// How many recordings wait their turn. A channel not yet opened out counts for none: nobody knows yet.
@@ -364,7 +350,11 @@ import UniformTypeIdentifiers
             }
             let board = NSPasteboard(name: .drag)
             guard board.changeCount != drags.down else { return }
-            if board.changeCount != drags.seen { (drags.seen, drags.wanted) = (board.changeCount, takes(board)) }
+            if board.changeCount != drags.seen {
+                let item = MediaDrop(board)
+                video = item.offersCompression
+                (drags.seen, drags.wanted) = (board.changeCount, item.supported)
+            }
             guard drags.wanted else {
                 if near { near = false }
                 return

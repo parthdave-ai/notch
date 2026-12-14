@@ -23,6 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let shrink = Shrink()
     @MainActor private lazy var updates = AppUpdates()
     let hover = NotchHover()
+    @MainActor private lazy var drop = Catch(transcribe: transcribe, shrink: shrink)
     let panel = NSPanel(floating: .zero, level: .statusBar)   // above the menu bar
     private var welcome: NSPanel?   // the card shown at the first launch, until its key is pressed
     private var placedNotch: CGSize?
@@ -67,10 +68,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Hotkeys.apply()
         dictation.say = { [tools] line in tools.say(line) }
         transcribe.say = { [tools] line in tools.say(line) }
-        transcribe.compresses = { [shrink] board in shrink.video(on: board) != nil }
+        panel.delegate = drop
+        panel.registerForDraggedTypes([.fileURL, .URL, .string])
         transcribe.watchDrags()   // so the notch widens as a recording or a link is dragged close to it
         shrink.say = { [tools] line in tools.say(line) }
-        shrink.watchPresses()     // so a press anywhere else folds the choices for a dropped video
         Quiet.recover()   // if Notch stopped while dictation had the Mac's sound off, the sound comes back
         dictation.prepare()
         if UserDefaults.standard.bool(forKey: Prefs.hyper) { _ = Hyper.start(ask: false) } else { Hyper.recover() }

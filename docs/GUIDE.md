@@ -34,8 +34,11 @@ Back to the [front page](../README.md).
   after a 1.2-second pause. Once a phrase reaches eight seconds, a 0.6-second pause is enough. Stopping sends the remaining speech for decoding. The microphone closes immediately. You can cancel
   processing with the shortcut or the CANCEL key. The result goes to the clipboard if focus has moved.
   Local models use private temporary audio files that Notch removes when decoding finishes or is cancelled.
-- **COMPRESS.** Makes a smaller copy of any video, for sending. Drag one video (mov, mp4 or m4v) onto the notch and
-  it offers TRANSCRIBE or COMPRESS. The three export presets show estimated savings. You can try a preset even when its estimate is low.
+- **COMPRESS.** Drop one or more MOV, MP4 or M4V files onto the notch. Choose TRANSCRIBE or COMPRESS.
+  Move away and the choice stays open. Use × to skip this drop or the back arrow to return from the preset list.
+  More drops wait in order. Choose a preset for each drop, including while another video is exporting. Each queue
+  runs one file at a time until it finishes, you press STOP QUEUE or you quit Notch. A failed export leaves later
+  files in line. SHOW IN FINDER selects the completed copies. Single videos show estimated savings for each preset.
   BEST keeps the original dimensions. BALANCED tries up to 1080p, then up to 720p at 30 fps if the first copy is larger than or equal to the input.
   WHATSAPP uses H.264 and can try a lower bitrate for sharing. The notch publishes a copy only when its actual file size is smaller.
   The progress strip offers STOP COMPRESSING. When the copy is made, the notch
@@ -50,7 +53,8 @@ Back to the [front page](../README.md).
   for a quarter, or down to minimise. Swipe up once to fill the desktop work area and keep the menu bar and Dock
   available. Swipe up again to enter native full screen. You can also keep both fingers down, pause briefly, then
   push up again. The green outline confirms the second push. Pinch to close. A dashed outline shows
-  the destination on your desktop. The window you snap comes to the front. When a snap lands, a supported trackpad gives one light click per gesture. You can turn this off in **Settings → Window Snapping → Trackpad Feedback**. Lift for a desktop placement and the outline settles
+  the destination on the display holding most of the window. If two displays share the window equally, the
+  pointer breaks the tie. The window you snap comes to the front. When a snap lands, a supported trackpad gives one light click per gesture. You can turn this off in **Settings → Window Snapping → Trackpad Feedback**. Lift for a desktop placement and the outline settles
   into place. Full screen uses green, minimise uses yellow, and close outlines the window in red. Reduce Motion keeps
   the preview static. In Settings → Window Snapping, click the illustrated desktop, move the pointer to preview a
   placement, then click again to snap the sample. You can also practice with two fingers on the sample’s title bar.

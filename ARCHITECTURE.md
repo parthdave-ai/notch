@@ -23,8 +23,7 @@ in the settings, and which calls are not in Apple's published SDK.
   crash left it muted (`Quiet.recover`); the speech engine looked up (`Dictation.prepare`); the hyper key started if
   switched on, or Caps Lock given back if a crash left it as F18 (`Hyper.recover`); `Swipe.say` pointed at
   `Tools.say`; swiping started if switched on; `Transcribe.say` pointed at `Tools.say`, and its watch on drags started
-  (`Transcribe.watchDrags`); `Shrink.say` pointed at `Tools.say`, and its watch on presses started
-  (`Shrink.watchPresses`); then the warm helper (`Launch.warmTextModel`): only with TEXT on, and
+  (`Transcribe.watchDrags`); `Shrink.say` pointed at `Tools.say`, and the panel registered for media drops; then the warm helper (`Launch.warmTextModel`): only with TEXT on, and
   only when macOS has changed since it last ran to the end (`Prefs.warmedFor`), a second Notch, started with
   `warm`, reads one picture so macOS prepares its text model before the first TEXT.
 - Quitting waits until a recording's file is finished (`applicationShouldTerminate`), then gives Caps Lock and the
@@ -161,8 +160,7 @@ in the settings, and which calls are not in Apple's published SDK.
   list of recordings, the SPEAKERS switch.
 - `Meter.swift`: what the notch shows while a recording is worked on, and the STOP key under the pointer (`Meter`);
   the line across the notch for a drop and for DONE (`Band`).
-- `Catch.swift`: catches what is dragged onto the black shape, if it is something to transcribe or one video to
-  compress; the video goes to `Shrink`, which asks what to do with it.
+- `Catch.swift`: the AppKit panel delegate reads the active drag session. Supported videos wait for a choice.
 - `TranscriptCard.swift`: the card a finished transcript shows at the bottom left: COPY, OPEN, SHOW, ×.
 
 **Keys**
@@ -222,12 +220,10 @@ in the settings, and which calls are not in Apple's published SDK.
   Scribe's program and reads its lines → `Transcribe.working` → `Meter` on the notch → the text written to a file →
   when nothing waits, `Transcribe.done` (the DONE band) and `TranscriptCard.show`. A channel or a playlist is first
   opened out into its recordings (`Scribe.list`). STOP: `Transcribe.stop` cancels the task, which ends the program.
-- **COMPRESS, for a dropped video:** one video file (mov, mp4, m4v) dropped on the shape → `Catch` → `Shrink.offer`
-  → `Shrink.asking` → `Sizes` on the notch: TRANSCRIBE (`Transcribe.take`, as above) or COMPRESS, then a size.
-  Meanwhile `Compress.estimate` works out what each size would weigh. A size pressed → `Shrink.compress` →
-  `Compress.run` → `Shrink.working` → `Meter` on the notch → `Shrink.done` → `Shrunk`, until SHOW IN FINDER is pressed,
-  the pointer has been and gone, or 30 seconds pass. STOP: `Shrink.stop` cancels the task and removes the unfinished
-  copy. Several files, a sound file or a link go to TRANSCRIBE as before.
+- **COMPRESS, for dropped videos:** The panel delegate captures the file URLs at drop time. Shrink keeps
+  unanswered drops in order. Sizes presents the current choice and requests estimates for an individual movie.
+  Each selected preset goes into the export queue with the files. One writer processes the queue in order and
+  the results stay available together in Finder. Stop cancels the current run and clears the waiting exports.
 - **SWIPE:** `Swipe.route` on the tap's thread → `Bars.ask` on a worker queue for display, window and Accessibility
   checks → `move` → `Pointer.show` → `Windows.send` → confirmed placement plays sound and optional trackpad feedback.
 - **The hyper key:** its tap's thread → `Hyper.route`: while F18 (Caps Lock) is held, every other key gets ⌃⌥⇧⌘.

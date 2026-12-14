@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 let panelWidth: CGFloat = 500   // five 80pt gauges, four 16pt gaps, 18pt margins
 
@@ -43,7 +42,7 @@ struct Console: View {
         let shape = UnevenRoundedRectangle(bottomLeadingRadius: radius, bottomTrailingRadius: radius)
         let closed = closedWidth
         let width = voice ? notch.width + 2 * Wings.wing : copied != nil ? notch.width + 2 * Copied.wing
-            : catching || finished != nil ? notch.width + 2 * Band.wing
+            : catching ? Transcribe.reach.width * 2 : finished != nil ? notch.width + 2 * Band.wing
             : asking != nil ? panelWidth : made != nil ? notch.width + 2 * Shrunk.wing
             : working != nil ? (stopping ? panelWidth : notch.width + 2 * Meter.wing) : open ? panelWidth : closed
 
@@ -65,22 +64,26 @@ struct Console: View {
                 Copied(words: copied, done: dictation.done, pasted: dictation.pasted, notch: notch).transition(.opacity)
                 if let status = tools.status { line(status, in: width) }   // a line said as the dictation ended, such as why it was not pasted
             } else if catching {
-                // One video the Mac can compress is not started on: the notch will ask what to do with it.
-                Band(left: transcribe.video ? "DROP" : "DROP TO", right: transcribe.video ? "VIDEO" : "TRANSCRIBE", notch: notch).transition(.opacity)
+                // Keep the drop surface below the camera large enough for a quick release.
+                Band(left: transcribe.video ? "DROP" : "DROP TO", right: transcribe.video ? "VIDEO" : "TRANSCRIBE", notch: notch)
+                Image(systemName: "tray.and.arrow.down").font(.system(size: 21, weight: .medium))
+                    .frame(height: max(0, Transcribe.reach.height - notch.height))
+                    .foregroundStyle(.white).accessibilityHidden(true)
             } else if let asking {
                 Color.clear.frame(height: notch.height)   // the camera housing
-                Sizes(shrink: shrink, video: asking, transcribe: transcribe.ready ? { shrink.dismiss(); transcribe.take(asking.file) } : nil)
+                Sizes(shrink: shrink, video: asking, transcribe: transcribe)
+                    .id(asking.id)
                     .allowsHitTesting(true)
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             } else if let working {
                 let compressing = shrink.working != nil
-                Meter(working: working, notch: notch, stopping: $stopping, halt: compressing ? "STOP COMPRESSING" : "STOP TRANSCRIBING") {
+                Meter(working: working, notch: notch, stopping: $stopping, halt: working.count > 1 ? "STOP QUEUE" : compressing ? "STOP COMPRESSING" : "STOP TRANSCRIBING") {
                     compressing ? shrink.stop() : transcribe.stop()
                 }
                 .transition(.opacity)
                 if let status = tools.status { line(status, in: width) }   // what another tool has to say meanwhile
             } else if let made {
-                Shrunk(made: made, notch: notch) { shrink.reveal() }.transition(.opacity)
+                Shrunk(made: made, count: shrink.copies.count, attempted: shrink.attempted, notch: notch) { shrink.reveal() }.transition(.opacity)
                 if let status = tools.status { line(status, in: width) }
             } else if let finished {
                 Band(left: "DONE", right: finished, counted: true, notch: notch).transition(.opacity)
@@ -106,9 +109,6 @@ struct Console: View {
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
             hover.update(expanded: open || asking != nil || made != nil, size: size)
         }
-        // A recording or a link dragged onto the black shape is caught for TRANSCRIBE, and a video for COMPRESS as
-        // well; anything else passes (`Catch`).
-        .onDrop(of: [.fileURL, .url, .plainText], delegate: Catch(transcribe: transcribe, shrink: shrink))
         .overlay(alignment: .bottom) {
             // The warning line floats just under the notch by itself, with no black behind it.
             if !open, !taken, tools.status == nil {
@@ -117,12 +117,12 @@ struct Console: View {
         }
         .onChange(of: offNames, initial: true) { _, names in stats.setHidden(Prefs.switchedOff(names)) }
         .onChange(of: hover.exits) { _, _ in
-            shrink.left()   // folds dropped-video choices even when opened by a drop rather than a hover
+            shrink.left()
         }
         .onChange(of: hover.inside) { _, inside in
             if !inside { shrink.left() }
             // The dictation strip looks after the pointer itself, and so does the meter, which offers STOP under it.
-            guard !voice, transcribe.working == nil, shrink.working == nil else { return }
+            guard !voice, shrink.asking == nil, transcribe.working == nil, shrink.working == nil else { return }
             if inside, tools.busy || transcribe.dropping { return }
             stats.open = inside
             withAnimation(spring) { open = inside }
@@ -131,7 +131,7 @@ struct Console: View {
             hover.update(expanded: expanded)
         }
         .onChange(of: open) { _, now in (now ? Sound.open : Sound.close).play() }
-        .onChange(of: tools.busy || tools.status != nil || voice || transcribe.working != nil || shrink.working != nil || transcribe.dropping) { _, taken in
+        .onChange(of: tools.busy || tools.status != nil || voice || transcribe.working != nil || shrink.working != nil || shrink.asking != nil || transcribe.dropping) { _, taken in
             guard taken else { return }   // a tool, a dictation or TRANSCRIBE takes over, or has something to say: close, as if the pointer had left
             hover.close()
             stats.open = false

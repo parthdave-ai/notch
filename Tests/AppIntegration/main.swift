@@ -102,24 +102,29 @@ struct CheckFailure: Error, CustomStringConvertible {
         try original.write(to: file, options: .withoutOverwriting)
         defer { try? FileManager.default.removeItem(at: file) }
         let shrink = Shrink()
-        var obsoleteFallbacks = 0, currentFallbacks = 0
-        shrink.offer(file) { obsoleteFallbacks += 1 }
-        shrink.offer(file) { currentFallbacks += 1 }
-        let deadline = ContinuousClock.now + .seconds(10)
-        while currentFallbacks == 0 && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        try check(obsoleteFallbacks == 0 && currentFallbacks == 1, "Only the current unreadable video triggers the fallback")
+        shrink.offer([file])
+        guard let first = shrink.asking else { throw CheckFailure("Missing immediate drop options") }
+        shrink.left()
+        shrink.offer([file])
+        try check(shrink.asking?.id == first.id && shrink.pending.count == 1, "Leaving and dropping again retain the first unanswered choice")
+        shrink.dismiss(first.id)
+        try await waitFor("Unreadable input never settled") { shrink.asking?.unreadable == true }
+        guard let next = shrink.asking else { throw CheckFailure("Missing second drop") }
+        shrink.dismiss(first.id)
+        try check(next.id != first.id && shrink.asking?.id == next.id, "A stale dismissal cannot discard another drop of the same file")
+        shrink.dismiss(next.id)
 
-        let video = Shrink.Video(file: file, bytes: original.count, facts: .init(seconds: 1, size: mirror, sound: false))
         for preset in [Preset.best, .balanced, .whatsapp] {
-            shrink.asking = video
-            shrink.compress(preset)
+            shrink.offer([file, file])
+            guard let batch = shrink.asking else { throw CheckFailure("Missing batch") }
+            shrink.compress(preset, for: batch.id)
+            try check(shrink.working?.count == 2, "Both dropped files queue together")
             shrink.stop()
         }
         try check(shrink.isRunning && shrink.working == nil, "Stopped writers are tracked until their files are cleaned up")
         await shrink.stopAndWait()
-        shrink.asking = video
-        shrink.compress(.best)
-        try check(!shrink.isRunning && shrink.working == nil, "Quitting drains stopped writers and rejects new jobs")
+        shrink.offer([file])
+        try check(!shrink.isRunning && shrink.asking == nil && shrink.working == nil, "Quitting drains stopped writers and rejects new jobs")
         try check(try Data(contentsOf: file) == original, "Failed and canceled encodes preserve the original file")
 
         let tools = Tools()
@@ -813,6 +818,7 @@ struct CheckFailure: Error, CustomStringConvertible {
         try await CompressionFixtures.movie(picture: picture, audio: [first, last], to: mixed)
         try await checkDroppedMovie(mixed, channels: 1, lowBitrate: false)
 
+        try await checkDropQueue(source: source, other: mixed, in: folder)
         let output = folder.appending(path: "Canceled.mov")
         for _ in 0..<12 {
             var pending: Task<(file: URL, bytes: Int)?, Error>?
@@ -820,6 +826,41 @@ struct CheckFailure: Error, CustomStringConvertible {
             do { _ = try await pending!.value; throw CheckFailure("Canceled encoder completed") } catch is CancellationError {}
         }
         try check(!FileManager.default.fileExists(atPath: Preset.target(for: output).path), "Canceling an active encoder publishes no partial movie")
+    }
+
+    private func checkDropQueue(source: URL, other: URL, in folder: URL) async throws {
+        let queue = Shrink(), transcript = Transcribe()
+        let receiver = Catch(transcribe: transcript, shrink: queue)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        func drop(_ files: [URL]) throws -> Shrink.Video {
+            board.clearContents()
+            guard board.writeObjects(files.map { $0 as NSURL }), receiver.receive(MediaDrop(board)),
+                  let video = queue.asking else { throw CheckFailure("Drop lost while busy") }
+            return video
+        }
+
+        let first = try drop([source])
+        queue.compress(.balanced, for: first.id)
+        let missing = folder.appending(path: "Moved before export.mov")
+        let second = try drop([missing, other])
+        try check(second.files == [missing, other] && !transcript.isRunning, "A multi-video drop during export waits for a choice")
+        queue.compress(.whatsapp, for: second.id)
+        try check(queue.working?.number == 1 && queue.working?.count == 3, "Adding a batch updates the active queue count")
+        let last = try drop([source])
+        queue.compress(.best, for: last.id)
+        try check(queue.working?.count == 4 && !transcript.isRunning, "A second single video joins compression without starting transcription")
+        try await waitFor("Dropped batch stalled") { !queue.isRunning }
+        try check(queue.attempted == 4 && queue.copies.count == 3 && Set(queue.copies.map(\.file)).count == 3,
+                  "A missing middle file leaves all three valid exports accessible and uniquely named")
+        let codecs = [kCMVideoCodecType_HEVC, kCMVideoCodecType_H264, kCMVideoCodecType_HEVC]
+        for (made, expected) in zip(queue.copies, codecs) {
+            let film = try await Compress.Film(made.file)
+            let codec = try await film.video.load(.formatDescriptions).first?.mediaSubType.rawValue
+            try check(codec == expected, "Queued exports keep the chosen preset and order")
+        }
+        await queue.stopAndWait()
+        await transcript.stopAndWait()
     }
 
     private func compressionFrame(_ asset: AVAsset, at seconds: Int64) async throws -> [UInt8] {
@@ -856,14 +897,17 @@ struct CheckFailure: Error, CustomStringConvertible {
         let reference = try await [compressionFrame(film.asset, at: 1), compressionFrame(film.asset, at: 3)]
         let original = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize!
         for preset in Preset.allCases {
-            guard let file = shrink.video(on: board) else { throw CheckFailure("Chooser rejected a supported movie") }
-            shrink.offer(file) { notice = "Unreadable movie" }
-            try await waitFor("Missing chooser") { shrink.asking?.file == file || !notice.isEmpty }
+            let receiver = Catch(transcribe: Transcribe(), shrink: shrink)
+            try check(receiver.receive(MediaDrop(board)), "Chooser accepts a supported movie")
+            guard let video = shrink.asking, video.file == source else { throw CheckFailure("Missing chooser") }
+            shrink.left()
+            try await waitFor("Missing video details") { shrink.asking?.facts != nil || shrink.asking?.unreadable == true }
+            try check(shrink.asking?.id == video.id && shrink.asking?.facts != nil, "A pointer exit during inspection keeps the choice open")
             if preset == .best {
-                await shrink.estimateSizes(for: file)
+                await shrink.estimateSizes(for: video.id)
                 try check(Preset.allCases.allSatisfy { (shrink.asking?.sizes[$0] ?? 0) > 0 }, "The chooser estimates all three presets for " + source.lastPathComponent)
             }
-            shrink.compress(preset)
+            shrink.compress(preset, for: video.id)
             try await waitFor("Stalled export") { !shrink.isRunning }
             guard let copy = shrink.done else { throw CheckFailure("Missing " + preset.name + " copy: " + notice) }
             let output = try await Compress.Film(copy.file)

@@ -1,64 +1,89 @@
 import SwiftUI
 
-/// The panel once a video has been dropped on the notch: TRANSCRIBE and COMPRESS, and after COMPRESS the three sizes,
-/// each with what the copy would weigh and how much smaller that is. On top, the video's name, and what it is now:
-/// its picture, its length, its weight. Where TRANSCRIBE cannot take the video, the sizes show at once. Moving the
-/// pointer away folds it, as it closes the panel.
+/// The active choice stays with its drop when a new drag or dictation temporarily covers it.
 struct Sizes: View {
     let shrink: Shrink
     let video: Shrink.Video
-    let transcribe: (() -> Void)?         // hands the video to TRANSCRIBE; nil when TRANSCRIBE is off or Scribe is missing
-    @State private var choosing = false   // COMPRESS was pressed
-    @State private var choseAt = Date.distantPast   // stops a bounce right after pressing COMPRESS from triggering a preset underneath
-
-    private static let tall: CGFloat = 75    // the large keys: as tall as TRANSCRIBE's own (`Choices`)
-    private static let row: CGFloat = 34     // one size: as tall as the function bar
+    let transcribe: Transcribe
+    @State private var choseAt = Date.distantPast
 
     var body: some View {
-        let sizing = choosing || transcribe == nil
+        let canTranscribe = !Prefs.isSwitchedOff("SCRIBE")
+        let sizing = video.choosing || !canTranscribe
+        let batch = video.files.count > 1
         VStack(spacing: 0) {
-            HStack(spacing: 16) {
-                if sizing { heading("COMPRESS") } else { caption(Text(video.file.lastPathComponent)).truncationMode(.middle) }   // a long name keeps its start and its ending
+            HStack(spacing: 10) {
+                if sizing && canTranscribe {
+                    Button { shrink.chooseSize(video.id, showing: false) } label: {
+                        Image(systemName: "chevron.left").frame(width: 22, height: 30)
+                    }.buttonStyle(.plain).accessibilityLabel("Back to video actions")
+                }
+                caption(Text(batch ? "\(video.files.count) FILES" : video.file.lastPathComponent))
+                    .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 0)
-                caption(Text(now)).fixedSize()
+                if !shrink.pending.isEmpty { caption(Text("+\(shrink.pending.count) MORE")).fixedSize() }
+                else if !batch { caption(Text(now)).fixedSize() }
+                Button { shrink.dismiss(video.id) } label: {
+                    Image(systemName: "xmark").frame(width: 26, height: 32).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Dismiss this drop")
             }
-            .padding(EdgeInsets(top: 6, leading: 18, bottom: 0, trailing: 18))
-            .frame(height: 30, alignment: .top)
+            .padding(.leading, 18).padding(.trailing, 10)
+            .frame(height: 36)
             hairline
-            if sizing {
+            if sizing && video.unreadable {
+                Text("CANNOT READ VIDEO").font(mono(11)).frame(height: 44)
+            } else if sizing {
                 VStack(spacing: 0) {
                     ForEach(Array(Preset.allCases.enumerated()), id: \.element) { place, preset in
                         let weight = video.sizes[preset]
-                        Choice(name: preset.name, detail: detail(preset), weight: weight, unavailable: video.unavailableEstimates.contains(preset), saved: weight.map { Preset.saved($0, of: video.bytes) } ?? 0, first: place == 0) {
+                        Choice(name: preset.name, detail: detail(preset), weight: weight, unavailable: video.unavailableEstimates.contains(preset), saved: weight.map { Preset.saved($0, of: video.bytes) } ?? 0, first: place == 0, batch: batch) {
                             guard Date().timeIntervalSince(choseAt) >= 0.15 else { return }
-                            shrink.compress(preset)
+                            shrink.compress(preset, for: video.id)
                         }
-                        .frame(height: Sizes.row)
+                        .frame(height: 34)
                     }
                 }
             } else {
                 HStack(spacing: 0) {
-                    Tile(action: { transcribe?() }) { face("SCRIBE", "TRANSCRIBE") }
-                    Tile(last: true, action: { choseAt = Date(); withAnimation(spring) { choosing = true } }) { face("SMALL", "COMPRESS") }
+                    Tile(action: { shrink.transcribe(video.id, with: transcribe) }) {
+                        face("SCRIBE", "TRANSCRIBE")
+                    }
+                    Tile(last: true, action: {
+                        choseAt = Date()
+                        withAnimation(spring) { shrink.chooseSize(video.id, showing: true) }
+                    }) {
+                        face("SMALL", batch ? "COMPRESS \(video.movies.count) VIDEO" + (video.movies.count == 1 ? "" : "S") : "COMPRESS")
+                    }
+                    .disabled(video.unreadable).opacity(video.unreadable ? 0.4 : 1)
                 }
-                .frame(height: Sizes.tall)
+                .frame(height: 75)
+            }
+            if let issue = transcribe.model.provider.setupIssue, !sizing {
+                Text(issue).font(mono(11)).foregroundStyle(gray).padding(.bottom, 10)
             }
         }
         .frame(width: panelWidth)
         .foregroundStyle(.white)
-        .task(id: sizing ? video.file : nil) {
-            if sizing { await shrink.estimateSizes(for: video.file) }
+        .task(id: sizing && video.facts != nil ? video.id : nil) {
+            if sizing && video.facts != nil { await shrink.estimateSizes(for: video.id) }
         }
     }
 
-    /// What the video is now: "4K · 1:32 · 248 MB".
     private var now: String {
-        [Preset.label(width: Int(video.facts.size.width), height: Int(video.facts.size.height)), Format.duration(Int(video.facts.seconds)), Format.fileSize(video.bytes)].joined(separator: " · ")
+        guard let facts = video.facts else { return video.unreadable ? "VIDEO UNAVAILABLE" : "READING…" }
+        let picture = Preset.label(width: Int(facts.size.width), height: Int(facts.size.height))
+        return [picture, Format.duration(Int(facts.seconds)), Format.fileSize(video.bytes)].joined(separator: " · ")
     }
 
-    /// What a size keeps of the picture, and what that is good for.
     private func detail(_ preset: Preset) -> String {
-        let plan = preset.plan(size: video.facts.size, seconds: video.facts.seconds, sound: video.facts.sound, audioBits: video.facts.audioBits)
+        guard let facts = video.facts else {
+            return switch preset {
+            case .best: "ORIGINAL DIMENSIONS"
+            case .balanced: "UP TO 1080P"
+            case .whatsapp: "CHAT VIDEO"
+            }
+        }
+        let plan = preset.plan(size: facts.size, seconds: facts.seconds, sound: facts.sound, audioBits: facts.audioBits)
         let picture = Preset.label(width: plan.width, height: plan.height)
         return switch preset {
         case .best: picture + " · LOOKS THE SAME"
@@ -75,7 +100,7 @@ private struct Choice: View {
     let weight: Int?   // the copy's weight, in bytes; nil while it is being worked out
     let unavailable: Bool
     let saved: Int     // how much smaller that is, in percent
-    let first: Bool
+    let first: Bool, batch: Bool
     let action: () -> Void
     @State private var hot = false
 
@@ -87,7 +112,7 @@ private struct Choice: View {
             if let weight, saved > 0 {
                 Text("≈" + Format.fileSize(weight))
                 Text("−\(saved)%").foregroundStyle(hot ? .black : gray).frame(width: 40, alignment: .trailing)
-            } else {
+            } else if !batch {
                 Text(unavailable ? "SIZE UNKNOWN" : weight == nil ? "· · ·" : "LOW EST. GAIN").foregroundStyle(hot ? .black : gray)
             }
         }
@@ -107,6 +132,7 @@ private struct Choice: View {
 /// is pressed, when the pointer has been and gone, or after half a minute.
 struct Shrunk: View {
     let made: Shrink.Made
+    let count: Int, attempted: Int
     let notch: CGSize
     let show: () -> Void
     static let wing: CGFloat = 136   // how far it reaches past the notch on each side: room for SHOW IN FINDER
@@ -114,10 +140,14 @@ struct Shrunk: View {
     var body: some View {
         HStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text(Format.fileSize(made.bytes))
-                Text("−\(made.saved)%")
-                    .padding(.leading, 5).padding(.trailing, 4).padding(.vertical, 3)   // tracking adds 1pt after the last letter
-                    .foregroundStyle(.black).background(.white)
+                if attempted > 1 {
+                    Text("\(count) OF \(attempted) SAVED")
+                } else {
+                    Text(Format.fileSize(made.bytes))
+                    Text("−\(made.saved)%")
+                        .padding(.leading, 5).padding(.trailing, 4).padding(.vertical, 3)
+                        .foregroundStyle(.black).background(.white)
+                }
             }
             .frame(width: Shrunk.wing)
             Color.clear.frame(width: notch.width)   // the notch itself: nothing can be drawn here

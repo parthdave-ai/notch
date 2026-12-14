@@ -1,206 +1,219 @@
 import AppKit
 
-/// COMPRESS for a video dropped on the notch: the video in hand and what each size would make of it, the copy being
-/// written, and the copy just made. The work itself is `Compress`'s. Like `Transcribe`, it lives outside the panel's
-/// views, which are thrown away each time the panel closes.
+/// Dropped files, unanswered choices and exports belong to the controller, so they survive panel changes.
 @MainActor @Observable final class Shrink {
-    /// A video that was dropped, while the notch asks what to do with it.
-    struct Video: Equatable {
-        let file: URL
-        let bytes: Int
-        let facts: Compress.Facts
-        var sizes: [Preset: Int] = [:]   // what each copy would weigh, in bytes, as each guess arrives
+    struct Video: Equatable, Identifiable {
+        let id = UUID()
+        let files: [URL]
+        var file: URL { files[0] }
+        var movies: [URL] { files.filter(Preset.reads) }
+        var bytes = 0
+        var facts: Compress.Facts?
+        var unreadable = false
+        var choosing = false
+        var sizes: [Preset: Int] = [:]
         var unavailableEstimates: Set<Preset> = []
     }
 
-    /// The copy just made.
     struct Made: Equatable {
         let file: URL
         let bytes: Int
-        let saved: Int     // how much smaller than the original, in percent
+        let saved: Int
         let since = Date()
     }
 
-    var asking: Video?                  // the notch shows its choices for this one
-    var working: Transcribe.Working?    // the copy being written, as the notch's meter shows it
-    var done: Made?                     // the copy just made, until it has been looked at
-
-    @ObservationIgnored var say: (String) -> Void = { _ in }   // shows a short line under the notch
-    @ObservationIgnored private var inspection: Task<Void, Never>?
-    @ObservationIgnored private var film: Compress.Film?        // shared by the estimates while this offer is visible
-    // STOP frees the chooser immediately. The cancelled writer still owns its staging folder until it exits.
-    @ObservationIgnored private var jobs: [Int: Task<Void, Never>] = [:]
-    @ObservationIgnored private var estimates: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored private var generation = 0              // numbers each job so a stopped job's cleanup never clears a newer one
-    @ObservationIgnored private var shuttingDown = false
-    @ObservationIgnored private var fade: Task<Void, Never>?    // the clock of `done`
-    @ObservationIgnored private var pressMonitor: Any?          // global left-mouse monitor, installed once
-
-    /// How long the copy just made stays on the notch when nobody comes to look, in seconds.
-    private static let stay = 30.0
-
-    nonisolated init() {}   // nothing to set up, so the app delegate can make one before the app is running
-
-    var isRunning: Bool { !jobs.isEmpty || !estimates.isEmpty }
-
-    /// The one video in what `board` carries that can be compressed. Nil for several files, for sound, for a link,
-    /// and while a copy is being written: one at a time.
-    func video(on board: NSPasteboard) -> URL? {
-        let carried = (board.readObjects(forClasses: [NSURL.self]) as? [URL]) ?? []
-        guard !shuttingDown, jobs[generation] == nil, carried.count == 1, let file = carried.first, file.isFileURL, Preset.reads(file) else { return nil }
-        return file
+    private struct Export {
+        let file: URL
+        let preset: Preset
     }
 
-    /// A video was dropped on the notch. Open its tracks once for the chooser and any estimates it requests.
-    /// `otherwise` runs instead when the Mac cannot read the file as a video after all.
-    func offer(_ file: URL, otherwise: @escaping () -> Void) {
-        guard !shuttingDown, jobs[generation] == nil else { return }
-        dismiss()
+    private(set) var asking: Video?
+    private(set) var working: Transcribe.Working?
+    private(set) var done: Made?
+    private(set) var pending: [[URL]] = []
+    private(set) var copies: [Made] = []
+    private(set) var attempted = 0
+    @ObservationIgnored var say: (String) -> Void = { _ in }
+    @ObservationIgnored private var inspection: Task<Void, Never>?
+    @ObservationIgnored private var film: Compress.Film?
+    @ObservationIgnored private var waiting: [Export] = []
+    // A cancelled writer owns its private staging folder until it exits.
+    @ObservationIgnored private var jobs: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var estimates: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var shuttingDown = false
+    @ObservationIgnored private var fade: Task<Void, Never>?
+
+    nonisolated init() {}
+
+    var isRunning: Bool { !jobs.isEmpty || !estimates.isEmpty || inspection != nil }
+
+    /// Show the choice synchronously. Looking up tracks may require an iCloud download.
+    func offer(_ files: [URL]) {
+        guard !shuttingDown, files.contains(where: Preset.reads) else { return }
+        guard asking == nil else {
+            pending.append(files)
+            return
+        }
+        let video = Video(files: files)
+        asking = video
+        guard files.count == 1 else { return }
         inspection = Task {
-            defer { if !Task.isCancelled { inspection = nil } }
-            guard let film = try? await Compress.Film(file) else {
-                if !Task.isCancelled { otherwise() }
-                return
-            }
-            guard !Task.isCancelled else { return }
-            self.film = film
-            asking = Video(file: file, bytes: Shrink.weight(of: file), facts: film.facts)
+            let inspected = try? await Compress.Film(video.file)
+            guard !Task.isCancelled, asking?.id == video.id else { return }
+            inspection = nil
+            film = inspected
+            asking?.facts = inspected?.facts
+            asking?.bytes = Shrink.weight(of: video.file)
+            asking?.unreadable = inspected == nil
         }
     }
 
-    /// The visible size chooser owns this task. Leaving it cancels pending encoder trials.
-    func estimateSizes(for file: URL) async {
-        guard !shuttingDown, let film, asking?.file == file else { return }
-        let id = UUID()
+    func chooseSize(_ id: UUID, showing: Bool) {
+        guard asking?.id == id else { return }
+        asking?.choosing = showing
+    }
+
+    func dismiss(_ id: UUID) {
+        guard asking?.id == id else { return }
+        inspection?.cancel()
+        inspection = nil
+        for estimate in estimates.values { estimate.cancel() }
+        film = nil
+        asking = nil
+        if !pending.isEmpty { offer(pending.removeFirst()) }
+    }
+
+    /// Leaving the size chooser cancels trials. Repeated drops of the same path have distinct IDs.
+    func estimateSizes(for id: UUID) async {
+        guard !shuttingDown, let film, asking?.id == id else { return }
+        let token = UUID()
         let estimate = Task {
-            defer { estimates[id] = nil }
+            defer { estimates[token] = nil }
             for preset in [Preset.whatsapp, .balanced, .best] {
-                guard !Task.isCancelled, asking?.file == file else { return }
+                guard !Task.isCancelled, asking?.id == id else { return }
                 if asking?.sizes[preset] != nil || asking?.unavailableEstimates.contains(preset) == true { continue }
                 let size = try? await Compress.estimate(film, as: preset)
-                guard !Task.isCancelled, asking?.file == file else { return }
+                guard !Task.isCancelled, asking?.id == id else { return }
                 if let size { asking?.sizes[preset] = size }
                 else { asking?.unavailableEstimates.insert(preset) }
             }
         }
-        estimates[id] = estimate
+        estimates[token] = estimate
         await withTaskCancellationHandler { await estimate.value } onCancel: { estimate.cancel() }
     }
 
-    /// One of the sizes was pressed: the choices fold into the working notch, and the copy is written next to the
-    /// original, or in Downloads when that folder cannot be written to.
-    func compress(_ preset: Preset) {
-        guard !shuttingDown, let video = asking, jobs[generation] == nil else { return }
-        dismiss()
-        var beside = video.file
-        if !FileManager.default.isWritableFile(atPath: video.file.deletingLastPathComponent().path),
-           let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
-            beside = downloads.appendingPathComponent(video.file.lastPathComponent)
+    func transcribe(_ id: UUID, with transcribe: Transcribe) {
+        guard let video = asking, video.id == id, transcribe.take(video.files) else { return }
+        dismiss(id)
+    }
+
+    func compress(_ preset: Preset, for id: UUID) {
+        guard !shuttingDown, let video = asking, video.id == id, !video.unreadable else { return }
+        waiting += video.movies.map { Export(file: $0, preset: preset) }
+        dismiss(id)
+        if working != nil {
+            working?.count += video.movies.count
+            return
         }
+        clear()
         generation += 1
         let mine = generation
-        working = Transcribe.Working(stage: "COMPRESSING", fraction: 0, title: video.file.deletingPathExtension().lastPathComponent)
-        // Without this, macOS slows the work many times over once nothing of Notch's is on screen.
+        startNext()
         let awake = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Compressing")
         jobs[mine] = Task {
             defer {
                 ProcessInfo.processInfo.endActivity(awake)
                 jobs[mine] = nil
-                if self.generation == mine { working = nil }
             }
-            do {
-                let copy = try await Compress.run(video.file, beside: beside, as: preset) { now in
-                    if self.generation == mine { self.working?.fraction = now }
-                }
-                guard self.generation == mine else { return }
-                if let copy {
-                    show(Made(file: copy.file, bytes: copy.bytes, saved: Preset.saved(copy.bytes, of: video.bytes)))
-                } else {
-                    say("NO SMALLER COPY MADE")
-                }
-            } catch {
-                if self.generation == mine {
-                    if Task.isCancelled { say("STOPPED") } else {
-                        Log.failed(.capture, "COMPRESS could not make the smaller copy", error: error)
-                        say((error as? Compress.Failure) == .chatSizeLimit ? "COPY EXCEEDS CHAT SIZE LIMIT" : "COMPRESS FAILED")
-                    }
+            while !waiting.isEmpty, generation == mine, !Task.isCancelled {
+                let item = waiting.removeFirst()
+                await export(item, generation: mine)
+                guard generation == mine else { return }
+                if !waiting.isEmpty { startNext() }
+            }
+            guard generation == mine else { return }
+            working = nil
+            if let last = copies.last {
+                done = last
+                fade = Task {
+                    try? await Task.sleep(for: .seconds(30))
+                    if !Task.isCancelled { clear() }
                 }
             }
         }
     }
 
-    /// STOP COMPRESSING, or Notch quitting: ends the work and removes the unfinished copy. The original is never touched.
+    private func startNext() {
+        attempted += 1
+        working = Transcribe.Working(stage: "COMPRESSING", fraction: 0,
+                                     title: waiting[0].file.deletingPathExtension().lastPathComponent,
+                                     number: attempted, count: attempted - 1 + waiting.count)
+    }
+
+    private func export(_ item: Export, generation mine: Int) async {
+        var beside = item.file
+        if !FileManager.default.isWritableFile(atPath: item.file.deletingLastPathComponent().path),
+           let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
+            beside = downloads.appendingPathComponent(item.file.lastPathComponent)
+        }
+        let bytes = Shrink.weight(of: item.file)
+        do {
+            let copy = try await Compress.run(item.file, beside: beside, as: item.preset) { now in
+                if self.generation == mine { self.working?.fraction = now }
+            }
+            guard generation == mine else { return }
+            if let copy {
+                copies.append(Made(file: copy.file, bytes: copy.bytes, saved: Preset.saved(copy.bytes, of: bytes)))
+            } else {
+                say("NO SMALLER COPY MADE")
+            }
+        } catch {
+            guard generation == mine, !Task.isCancelled else { return }
+            Log.failed(.capture, "COMPRESS could not make the smaller copy", error: error)
+            say((error as? Compress.Failure) == .chatSizeLimit ? "COPY EXCEEDS CHAT SIZE LIMIT" : "COMPRESS FAILED")
+        }
+    }
+
     func stop() {
         guard let job = jobs[generation] else { return }
         generation += 1
+        waiting.removeAll()
         job.cancel()
-        working = nil   // the notch folds at once
+        working = nil
         say("STOPPED")
     }
 
-    /// Quitting also waits for a writer previously stopped from the meter to remove its staging folder.
     func stopAndWait() async {
         shuttingDown = true
-        dismiss()
+        pending.removeAll()
+        let inspecting = inspection
+        if let asking { dismiss(asking.id) }
+        clear()
         stop()
+        await inspecting?.value
         for job in jobs.values { await job.value }
         for estimate in estimates.values { await estimate.value }
     }
 
-    /// The pointer left the notch: the choices fold, and a copy that has been looked at goes. One that only just
-    /// appeared stays: the notch narrowing under a resting pointer is not the pointer leaving.
+    /// Pointer exit only dismisses a completed result. The chooser has its own close control.
     func left() {
-        dismissOffer()
         if let done, Date().timeIntervalSince(done.since) > 1 { clear() }
     }
 
-    /// Takes the choices and the last copy off the notch: something else is to be shown.
-    func dismiss() {
-        dismissOffer()
-        clear()
-    }
-
-    private func dismissOffer() {
-        asking = nil
-        inspection?.cancel()
-        inspection = nil
-        film = nil
-        for estimate in estimates.values { estimate.cancel() }
-    }
-
-    /// SHOW IN FINDER: the copy, selected in its folder.
     func reveal() {
-        guard let done else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([done.file])
+        guard done != nil else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(copies.map(\.file))
         clear()
-    }
-
-    /// A press anywhere else on the Mac folds the choices, as moving away does: a drop can leave the pointer where
-    /// the notch never hears it leave.
-    func watchPresses() {
-        guard pressMonitor == nil else { return }
-        pressMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { [weak self] _ in
-            MainActor.assumeIsolated {   // macOS hands these over on the main thread
-                guard let self, self.asking != nil || self.inspection != nil else { return }
-                self.dismiss()
-            }
-        }
-    }
-
-    private func show(_ made: Made) {
-        done = made
-        fade = Task {
-            try? await Task.sleep(for: .seconds(Shrink.stay))
-            if !Task.isCancelled { done = nil }
-        }
     }
 
     private func clear() {
         fade?.cancel()
         done = nil
+        copies.removeAll()
+        attempted = 0
     }
 
-    /// How many bytes `file` holds.
     private static func weight(of file: URL) -> Int {
         ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int) ?? 0
     }
