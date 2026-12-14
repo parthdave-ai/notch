@@ -78,8 +78,19 @@ struct GestureFailure: LocalizedError {
     if CommandLine.arguments.contains("--displays") {
         let screens = NSScreen.screens.sorted { $0.visibleFrame.width < $1.visibleFrame.width }
         guard screens.count > 1 else { throw GestureFailure("Connect a second display for this test.") }
+        // Reproduce an always-on-top, click-through canvas such as a screen annotation tool.
+        let canvas = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        canvas.level = .floating
+        canvas.ignoresMouseEvents = true
+        canvas.isOpaque = false
+        canvas.backgroundColor = .clear
+        canvas.hasShadow = false
+        canvas.isReleasedWhenClosed = false
+        defer { canvas.close() }
         for display in screens + [screens[0]] {
             let room = display.visibleFrame
+            canvas.setFrame(display.frame, display: true)
+            canvas.orderFrontRegardless()
             window.setFrame(CGRect(x: room.midX - 340, y: room.midY - 210, width: 680, height: 420), display: true)
             try await Task.sleep(for: .milliseconds(120))
             let point = titlePoint()
@@ -93,6 +104,7 @@ struct GestureFailure: LocalizedError {
             else { throw GestureFailure("The moved window must fill the destination display’s work area.") }
         }
         print("PASS Desktop fill follows the window across displays and back")
+        canvas.orderOut(nil)
         let small = screens[0].visibleFrame, large = screens[screens.count - 1].visibleFrame
         if small.width + 100 < large.width {
             // Simulate an app retaining the old display’s limits during its first layout on the new screen.

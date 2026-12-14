@@ -94,16 +94,22 @@ enum WindowList {
     }
 
     /// Finds the frontmost snap candidate at the start of the gesture. Accessibility verifies the window afterward.
-    static func target(at point: CGPoint, on screen: CGRect, fullScreen: Bool, in list: [Entry], ownApp: pid_t, cursorLevel: Int, continuingFill: Target? = nil) -> Target? {
+    static func target(at point: CGPoint, on screen: CGRect, fullScreen: Bool, in list: [Entry], ownApp: pid_t, cursorLevel: Int,
+                       continuingFill: Target? = nil, hitTest: () -> CGWindowID? = { nil }) -> Target? {
         guard screen.contains(point) else { return nil }
         let windows = list.lazy.filter { $0.seen && $0.layer < cursorLevel }
+        var covered = false
         let hit = windows.first { entry in
             guard entry.frame.contains(point) else { return false }
             if entry.layer == 0 { return true }
             // Notch's full-display selection owns the gesture while picking a capture region.
             // Its smaller transparent canvases and outlines can overlap an ordinary title bar.
             if entry.app == ownApp { return entry.frame == screen }
-            return entry.frame != screen || !TitleBar.ignoredOwners.contains(entry.owner)
+            guard entry.frame == screen else { return true }
+            // The window server lists click-through canvases just like interactive overlays.
+            // Only AppKit can confirm that the window underneath actually receives this hit.
+            if !TitleBar.ignoredOwners.contains(entry.owner) { covered = true }
+            return false
         }
         func tall(_ entry: Entry) -> Bool { entry.frame.height >= screen.height * 0.85 }
         if fullScreen {
@@ -111,7 +117,7 @@ enum WindowList {
                 $0.app != ownApp && $0.layer == 0 && TitleBar.isCandidateWindow(frame: $0.frame, owner: $0.owner)
                     && tall($0) && $0.frame.intersects(screen) && point.x >= $0.frame.minX && point.x < $0.frame.maxX
             }
-            guard let main else { return nil }
+            guard let main, !covered || hitTest() == (hit?.number ?? main.number) else { return nil }
             // Some full-screen windows start just below the camera/menu-bar bezel. Others reveal a separate strip.
             let onBezel = point.y < main.frame.minY && main.frame.minY - screen.minY <= TitleBar.maxDepth
             if let hit, hit.number != main.number, !TitleBar.ignoredOwners.contains(hit.owner) {
@@ -127,6 +133,7 @@ enum WindowList {
         guard let hit, hit.app != ownApp, hit.layer == 0, TitleBar.isCandidateWindow(frame: hit.frame, owner: hit.owner) else { return nil }
         let outsideBar = !TitleBar.isInTopBand(point, of: hit.frame)
         if outsideBar, continuingFill?.app != hit.app || continuingFill?.number != hit.number { return nil }
+        guard !covered || hitTest() == hit.number else { return nil }
         return Target(app: hit.app, number: hit.number, frame: hit.frame, fullScreen: false, followingFill: outsideBar)
     }
 }

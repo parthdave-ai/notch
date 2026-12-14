@@ -254,6 +254,23 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
     }
 }
 
+@Test func aClickThroughCanvasRequiresTheExactWindowUnderneath() {
+    let screen = across(0, 982)
+    let overlay = WindowList.Entry(layer: 3, app: 11, owner: "Overlay", number: 11, frame: screen, seen: true)
+    let note = WindowList.Entry(layer: 0, app: 10, owner: "Notes", number: 42, frame: screen, seen: true)
+    for full in [false, true] {
+        func pick(_ number: CGWindowID?, own: pid_t = 99) -> CGWindowID? {
+            WindowList.target(at: CGPoint(x: 400, y: 18), on: screen, fullScreen: full, in: [overlay, note],
+                              ownApp: own, cursorLevel: 100, hitTest: { number })?.number
+        }
+        #expect(pick(note.number) == note.number)
+        #expect(pick(overlay.number) == nil)
+        #expect(pick(43) == nil)
+        #expect(pick(nil) == nil)
+        #expect(pick(note.number, own: overlay.app) == nil)
+    }
+}
+
 @Test func quickFullScreenFollowUpUsesOnlyTheOriginalPointAppAndWindow() {
     let window = Target(app: 10, number: 42, frame: across(300, 600), fullScreen: false)
     let button = CGPoint(x: 52, y: 318)

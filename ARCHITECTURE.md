@@ -181,7 +181,7 @@ in the settings, and which calls are not in Apple's published SDK.
   or content), and `SwipeMath` polar swipe cones and hysteresis.
 - `Pointer.swift` reads the target’s window-server corner radius and draws a continuous dashed outline in thin click-through edges and corner tiles, leaving the window’s contents visible. On release the edges move and fade for 180 ms while the placement queue handles the window.
 - `Bars.swift`: verifies through Accessibility that a point is strictly on the top section of a real standard window.
-- `WindowList.swift`: the windows on screen, front to back, from the window server.
+- `WindowList.swift`: the windows on screen, front to back, from the window server. When another app covers the display with a floating canvas, AppKit must confirm that the underlying window receives the pointer event.
 - `Spaces.swift`: whether a display shows a full-screen Space.
 - `SnapHaptic.swift`: one native alignment click per completed gesture.
 - `AX.swift`: small helpers for asking another app through Accessibility; the text-box test.

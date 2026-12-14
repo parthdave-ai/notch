@@ -41,7 +41,13 @@ enum Bars {
         var display = CGDirectDisplayID(0), found = UInt32(0)
         if CGGetDisplaysWithPoint(point, 1, &display, &found) != .success || found == 0 { display = CGMainDisplayID() }
         return WindowList.target(at: point, on: CGDisplayBounds(display), fullScreen: Spaces.fullScreen(on: display),
-                                 in: WindowList.read(), ownApp: getpid(), cursorLevel: Int(CGWindowLevelForKey(.cursorWindow)), continuingFill: continuingFill)
+                                 in: WindowList.read(), ownApp: getpid(), cursorLevel: Int(CGWindowLevelForKey(.cursorWindow)), continuingFill: continuingFill) {
+            // candidate runs on the private Bars queue, never on the event tap or the main thread.
+            DispatchQueue.main.sync {
+                let location = CGPoint(x: point.x, y: CGDisplayBounds(CGMainDisplayID()).maxY - point.y)
+                return CGWindowID(exactly: NSWindow.windowNumber(at: location, belowWindowWithWindowNumber: 0))
+            }
+        }
     }
 
     static func ask(at point: CGPoint, scroll: Bool, answer: @escaping (Target?) -> Void) {

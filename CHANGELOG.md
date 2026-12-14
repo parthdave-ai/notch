@@ -3,7 +3,9 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
-## 0.10.45 - 2026-12-14
+## 0.10.46 - 2026-12-14
+
+- Window snapping works through click-through overlays on either display. Interactive overlays still receive their own gestures.
 
 - Dropping a MOV, MP4 or M4V opens the video actions immediately. The choice stays open when you move away. Use the close button to skip it or the back button to change actions.
 - Drop more videos while Notch is working. Each drop keeps its place and you can choose a preset for a group. Compression runs in order, reports progress and continues past a failed file. Show in Finder selects the completed copies.
