@@ -9,12 +9,12 @@ Back to the [front page](../README.md).
 
 - **Gauges.** MEM, CPU, TEMP, FAN and BAT. FAN becomes SWAP while no fan spins. A gauge turns amber, then red, when it
   needs a look. With the panel closed, a short line in that colour shows under the notch.
-- **SHOT.** Drag over part of the screen. The picture goes on your Desktop and on the clipboard. A card shows it for
+- **SHOT.** Drag over part of the screen. Notch saves the image to your Desktop and copies it by default. A card shows it for
   six seconds: COPY, SHOW in Finder, or × to move it to the Trash.
 - **TEXT.** Drag over any text on the screen, even text you cannot select. It is read on your Mac and copied, with its
   line breaks and indents.
 - **REC.** Drag over part of the screen and record it. Add your camera (CAM), your voice (MIC), what the Mac plays
-  (SOUND) and your clicks (CLICKS). Pause when you like. The finished card shows the file on your Desktop. Hover over an icon to reveal **Copy file**, **Compress**, or **Show in Finder**. After copying, press ⌘V in an app that accepts files. **More → Save a copy as…** saves to another folder. After compression, **Copy smaller file** copies the smaller movie.
+  (SOUND) and your clicks (CLICKS). Pause when you like. Notch saves the recording to your Desktop and copies the video file by default. Hover over an icon to reveal **Copy file**, **Compress**, or **Show in Finder**. After copying, press ⌘V in an app that accepts files. **More → Save a copy as…** saves to another folder. After compression, **Copy smaller file** copies the smaller movie.
 - **DICTATE.** Talk, and your words appear under the notch. Click the model name under the words to switch while speaking. The microphone stays open, earlier speech stays in the same transcript, and your choice carries over to the next dictation. Stop with the shortcut or click the words or meter. The text goes
   into the text box you are in, and onto the clipboard. While you talk, the Mac's sound is off, so the microphone hears
   only you. Or switch on HEAR THE MAC'S SOUND TOO, and what the Mac plays is written down as well: the other side of a
@@ -23,7 +23,8 @@ Back to the [front page](../README.md).
   clipboard, or CHOOSE FILE for one of your newest recordings. Or drag a video, a sound file or a link onto the notch.
   The notch shows how far it is; point at it for STOP TRANSCRIBING. The transcript is saved right on your Desktop as a
   `.txt` file (even if you ignore the card), each speaker named while SPEAKERS is on, and a card offers COPY, OPEN and
-  SHOW. TRANSCRIBE → MODEL shows which model will run. Scribe is the default and reports its own model name.
+  SHOW. By default, each finished transcript also goes to the clipboard as text, including speaker labels when available.
+  TRANSCRIBE → MODEL shows which model will run. Scribe is the default and reports its own model name.
   The progress strip shows the active model while it works. For local recordings you can also choose an OpenAI
   Whisper or NVIDIA Parakeet model with weights compatible with the corresponding whisper.cpp command.
   Select **Download Whisper Base** (148 MB) or **Download Parakeet TDT v3** (669 MB). Notch shows progress, verifies
@@ -201,7 +202,8 @@ Good to know:
   They name no person, no window and none of your files. You read them and paste them into an issue yourself.
 - **Settings** are kept by macOS in `~/Library/Preferences/local.notch.plist`. `defaults read local.notch` shows them. macOS also
   keeps its text-reading model, compiled for your Mac, in `~/Library/Caches/local.notch`.
-- **The clipboard.** SHOT copies the picture. TEXT and dictation copy their text, as ⌘C does. macOS may then pass it to
+- **The clipboard.** In **Settings → System**, turn off **Automatically Copy Results** to keep screenshots, screen recordings and transcripts off the clipboard until you choose Copy. This switch starts on. Each saved transcript replaces the previous one in a batch. A manual copy made during the final save takes priority.
+  TEXT and dictation still copy their text. macOS may pass clipboard content to
   your other devices (Universal Clipboard), and clipboard managers may keep it. PASTE LINK reads the clipboard once,
   at the press, and only for a link.
 - **With INCOGNITO on**, the text of DICTATE and TEXT is:
@@ -237,6 +239,7 @@ SET opens seven pages. **Quit Notch** is always visible at the bottom of the sid
 | FRAMES / SEC | 60 | For recordings: at most 30 or 60 frames a second. |
 | START AT LOGIN | off | Opens Notch when you log in. Run from outside the Applications folder, it adds nothing and says MOVE TO APPLICATIONS FIRST. |
 | SOUND EFFECTS | on | Ticks, clicks and soft tones. Silent while recording either way. |
+| Automatically Copy Results | on | Copies each saved screenshot as an image, each screen recording as a file, and each transcript as text. |
 | INCOGNITO | off | DICTATE and TEXT show and play nothing, and their text leaves the clipboard soon after (see Privacy). |
 | PERMISSIONS | | SCREEN, MICROPHONE, CAMERA, ACCESSIBILITY and SYSTEM AUDIO, each ON, OFF or NOT ASKED. Each has a key that opens its list in System Settings, where it is switched on and off. |
 | COPY REPORT | | Copies a few lines about your Mac and how Notch is set up, to paste into an issue (see Privacy). Notch sends nothing. |

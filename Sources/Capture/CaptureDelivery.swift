@@ -4,7 +4,7 @@ struct CaptureDelivery {
 
     struct Request {
         fileprivate let selection: Int
-        fileprivate let clipboardChange: Int
+        let clipboardChange: Int
     }
 
     mutating func begin(clipboardChange: Int) -> Request {

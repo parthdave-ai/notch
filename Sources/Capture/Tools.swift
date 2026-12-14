@@ -131,13 +131,9 @@ enum Tool: String {
         }.value
         guard delivery.isCurrent(request) else { return }
         guard let (url, data, small) = saved else { return say("SHOT FAILED") }
-        var copyFailed = false
-        if delivery.canCopy(request, clipboardChange: NSPasteboard.general.changeCount) {
-            NSPasteboard.general.clearContents()
-            copyFailed = !NSPasteboard.general.setData(data, forType: .png)
-        }
+        let copy = Clipboard.autoCopy(.screenshot(data), unlessChangedSince: request.clipboardChange)
         let shown = Card.show(url, picture: small, title: "\(image.width) × \(image.height)", on: region.screen)
-        if copyFailed { say("SHOT SAVED · COPY FAILED") }
+        if copy == .failed { say("SHOT SAVED · COPY FAILED") }
         else if !shown { say("SAVED TO DESKTOP") }
     }
 
@@ -166,6 +162,7 @@ enum Tool: String {
         if let session, session.requestedAt != nil {
             let stoppedDuringStart = session.started == nil && !interrupted
             self.session = nil
+            let change = NSPasteboard.general.changeCount
             saving = Task {
                 defer { saving = nil }
                 let finished: URL?
@@ -177,13 +174,14 @@ enum Tool: String {
                 }
                 catch { say(RecordingEncoderFailure.message(for: error)); return }
                 if let url = finished {
+                    let copy = Clipboard.autoCopy(.recording(url), unlessChangedSince: change)
                     let asset = AVURLAsset(url: url), frames = AVAssetImageGenerator(asset: asset)   // the card's picture is the recording's first frame
                     frames.maximumSize = CGSize(width: 712, height: 712)   // pixels; plenty for a 174pt picture on a Retina screen
                     let seconds = (try? await asset.load(.duration).seconds) ?? 0
                     let length = seconds.isFinite ? max(0, Int(seconds)) : 0   // the file's own length, which is what will play
-                    if !Card.show(url, picture: try? await frames.image(at: .zero).image, title: Format.duration(length), recording: true, on: session.region.screen) {
-                        say(Card.isRecovered(url) ? "SAVED IN RECOVERY FOLDER" : "SAVED TO DESKTOP")
-                    }
+                    let shown = Card.show(url, picture: try? await frames.image(at: .zero).image, title: Format.duration(length), recording: true, on: session.region.screen)
+                    if copy == .failed { say("REC SAVED · COPY FAILED") }
+                    else if !shown { say(Card.isRecovered(url) ? "SAVED IN RECOVERY FOLDER" : "SAVED TO DESKTOP") }
                 } else {
                     say(stoppedDuringStart ? "RECORDING CANCELED" : "REC FAILED")
                 }

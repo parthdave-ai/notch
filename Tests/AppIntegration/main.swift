@@ -443,25 +443,27 @@ struct CheckFailure: Error, CustomStringConvertible {
                 passed.append("Settings offers a manual download after failure and clears it after a successful retry")
                 passed.append("Settings checks for a release and shows the result beside the version")
                 let rows = elements(in: window)
-                for name in ["Automatic Updates", "Start at Login", "Sound Effects", "Incognito"] {
+                for name in ["Automatic Updates", "Start at Login", "Sound Effects", "Automatically Copy Results", "Incognito"] {
                     guard let control = rows.first(where: { labels($0).contains(name) && $0.string(kAXRoleAttribute) == kAXCheckBoxRole }),
                           control.value(kAXValueAttribute) is NSNumber else { throw CheckFailure("Missing switch state for " + name) }
                 }
                 let prefs = UserDefaults.standard
-                let saved = prefs.persistentDomain(forName: Bundle.main.bundleIdentifier!)?[Prefs.automaticUpdates]
-                defer {
-                    if let saved { prefs.set(saved, forKey: Prefs.automaticUpdates) }
-                    else { prefs.removeObject(forKey: Prefs.automaticUpdates) }
-                }
-                guard let toggle = rows.first(where: { labels($0).contains("Automatic Updates") && $0.string(kAXRoleAttribute) == kAXCheckBoxRole }),
-                      let before = toggle.value(kAXValueAttribute) as? NSNumber else { throw CheckFailure("No Automatic Updates switch") }
-                for expected in [!before.boolValue, before.boolValue] {
-                    guard AXUIElementPerformAction(toggle, kAXPressAction as CFString) == .success else { throw CheckFailure("Cannot press Automatic Updates") }
-                    try await waitFor("Automatic Updates did not save its new state") {
-                        (toggle.value(kAXValueAttribute) as? NSNumber)?.boolValue == expected && prefs.bool(forKey: Prefs.automaticUpdates) == expected
+                for (name, key) in [("Automatic Updates", Prefs.automaticUpdates), ("Automatically Copy Results", Prefs.autoCopyResults)] {
+                    let saved = prefs.persistentDomain(forName: Bundle.main.bundleIdentifier!)?[key]
+                    defer {
+                        if let saved { prefs.set(saved, forKey: key) }
+                        else { prefs.removeObject(forKey: key) }
                     }
+                    guard let toggle = rows.first(where: { labels($0).contains(name) && $0.string(kAXRoleAttribute) == kAXCheckBoxRole }),
+                          let before = toggle.value(kAXValueAttribute) as? NSNumber else { throw CheckFailure("No switch for " + name) }
+                    for expected in [!before.boolValue, before.boolValue] {
+                        guard AXUIElementPerformAction(toggle, kAXPressAction as CFString) == .success else { throw CheckFailure("Cannot press " + name) }
+                        try await waitFor(name + " did not save its new state") {
+                            (toggle.value(kAXValueAttribute) as? NSNumber)?.boolValue == expected && prefs.bool(forKey: key) == expected
+                        }
+                    }
+                    passed.append(name + " saves both switch positions")
                 }
-                passed.append("System exposes four native switches and Automatic Updates saves both positions")
             }
         }
         let (quit, _) = try visibleQuit()

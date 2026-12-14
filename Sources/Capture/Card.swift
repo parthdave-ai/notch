@@ -256,15 +256,9 @@ struct Card: View {
 
     /// A shot goes on the clipboard as the picture itself, a recording as its file.
     @discardableResult private func copy(_ file: URL) -> Bool {
-        if !recording {
-            guard let data = try? Data(contentsOf: file) else { return false }
-            NSPasteboard.general.clearContents()
-            return NSPasteboard.general.setData(data, forType: .png)
-        } else {
-            guard (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return false }
-            NSPasteboard.general.clearContents()
-            return NSPasteboard.general.writeObjects([file as NSURL])
-        }
+        if recording { return Clipboard.copy(.recording(file)) }
+        guard let data = try? Data(contentsOf: file) else { return false }
+        return Clipboard.copy(.screenshot(data))
     }
 
     /// Closing a notification leaves its file operation running. A replacement card owns its own deadline.

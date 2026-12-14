@@ -38,6 +38,61 @@ import Testing
         #expect(!(board.types ?? []).contains { marks.contains($0.rawValue) })
     }
 
+    @Test func automaticCopyUsesTheSavedResultAndLeavesManualCopyAvailable() throws {
+        defer { board.releaseGlobally() }
+        let name = "notch.tests.\(UUID().uuidString)"
+        let settings = try #require(UserDefaults(suiteName: name))
+        defer { settings.removePersistentDomain(forName: name) }
+        let movie = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".mp4")
+        try Data("movie".utf8).write(to: movie)
+        defer { try? FileManager.default.removeItem(at: movie) }
+        let image = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8,
+                                                   samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                                   bytesPerRow: 0, bitsPerPixel: 0))
+        let png = try #require(image.representation(using: .png, properties: [:]))
+        let transcript = "Speaker 1\nHi.\n\nSpeaker 2\nHello."
+        let results: [Clipboard.Output] = [.screenshot(png), .recording(movie), .transcript(transcript)]
+        settings.set(false, forKey: Prefs.autoCopyResults)
+        for output in results {
+            copy("keep this")
+            let before = board.changeCount
+            #expect(Clipboard.autoCopy(output, unlessChangedSince: before, on: board, settings: settings) == .skipped)
+            #expect(board.changeCount == before && board.string(forType: .string) == "keep this")
+            #expect(Clipboard.copy(output, on: board))
+            #expect(board.changeCount != before)
+        }
+
+        settings.set(true, forKey: Prefs.autoCopyResults)
+        for output in results {
+            #expect(Clipboard.autoCopy(output, unlessChangedSince: board.changeCount, on: board, settings: settings) == .copied)
+            switch output {
+            case .screenshot:
+                #expect(board.data(forType: .png) == png)
+            case .recording:
+                let files = board.readObjects(forClasses: [NSURL.self]) as? [URL]
+                #expect(files?.first?.standardizedFileURL == movie.standardizedFileURL)
+            case .transcript:
+                #expect(board.string(forType: .string) == transcript)
+            }
+        }
+    }
+
+    @Test func staleOrMissingResultsPreserveTheClipboard() throws {
+        defer { board.releaseGlobally() }
+        let name = "notch.tests.\(UUID().uuidString)"
+        let settings = try #require(UserDefaults(suiteName: name))
+        defer { settings.removePersistentDomain(forName: name) }
+        settings.set(true, forKey: Prefs.autoCopyResults)
+        let old = board.changeCount
+        copy("copied while saving")
+        let current = board.changeCount
+        #expect(Clipboard.autoCopy(.transcript("late"), unlessChangedSince: old, on: board, settings: settings) == .skipped)
+        let missing = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".mp4")
+        #expect(Clipboard.autoCopy(.recording(missing), unlessChangedSince: current, on: board, settings: settings) == .failed)
+        #expect(board.changeCount == current)
+        #expect(board.string(forType: .string) == "copied while saving")
+    }
+
     @Test func incognitoTextIsMarkedAndHandedOverOnlyWhenAsked() {
         defer { board.releaseGlobally() }
         var taken = 0

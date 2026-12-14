@@ -45,6 +45,7 @@ struct SettingsView: View {
     @AppStorage(Prefs.hear) private var hear = false     // a dictation also writes down what the Mac plays, which then stays on
     @State private var deaf = false       // hearing the Mac is wanted, but macOS has not allowed it yet
     @AppStorage(Prefs.effects) private var effects = true   // the app's own ticks and clicks
+    @AppStorage(Prefs.autoCopyResults) private var autoCopyResults = true
     @AppStorage(Prefs.incognito) private var incognito = false   // dictation and TEXT show nothing and make no sound
     @State private var looking = true     // the window is open, so what can change outside it is read again every second
     @State private var states: [Permissions.Kind: String] = [:]
@@ -374,7 +375,7 @@ struct SettingsView: View {
         choice("Frames per second", ["30", "60"], fps == 30 ? "30" : "60") { fps = Int($0) ?? 60 }
     }
 
-    /// Starting at login, the app's own sounds and INCOGNITO.
+    /// Login, sound and clipboard preferences.
     @ViewBuilder private var system: some View {
         // Only a copy in an Applications folder is opened at login (`LoginItem`).
         let registered = LoginItem.requested(loginStatus)
@@ -391,6 +392,10 @@ struct SettingsView: View {
         switchRow("Sound Effects", icon: "speaker.wave.2", on: effects) {
             effects.toggle()
             if effects { Sound.prepare() }
+        }
+        Divider()
+        switchRow("Automatically Copy Results", icon: "doc.on.clipboard", detail: "Screenshots, screen recordings and transcripts", on: autoCopyResults) {
+            autoCopyResults.toggle()
         }
         Divider()
         switchRow("Incognito", icon: "eye.slash", detail: "Dictation and text capture", on: incognito) { incognito.toggle() }

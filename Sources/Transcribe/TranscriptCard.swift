@@ -47,7 +47,7 @@ struct TranscriptCard: View {
             HStack(spacing: 0) {
                 if let text {
                     CardKey {
-                        say(Clipboard.put(text, incognito: false) != nil ? "COPIED " + Transcript.count(words, "WORD") : "COULD NOT COPY TRANSCRIPT")
+                        say(Clipboard.copy(.transcript(text)) ? "COPIED " + Transcript.count(words, "WORD") : "COULD NOT COPY TRANSCRIPT")
                     } label: { name("COPY") }
                     if let first = files.first {
                         CardKey { if !NSWorkspace.shared.open(first) { say("COULD NOT OPEN TRANSCRIPT") } } label: { name("OPEN") }

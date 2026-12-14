@@ -3,6 +3,11 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.47 - 2026-12-14
+
+- Press ⌘V after taking a screenshot, finishing a screen recording or transcribing a file. Notch copies the image, video file or transcript text as soon as it saves. With multiple transcripts the latest completed one is ready to paste.
+- **Settings → System → Automatically Copy Results** starts on. Turn it off to copy manually. Desktop saves, dictation and text capture still work as before.
+
 ## 0.10.46 - 2026-12-14
 
 - Window snapping works through click-through overlays on either display. Interactive overlays still receive their own gestures.

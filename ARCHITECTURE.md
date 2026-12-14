@@ -44,7 +44,7 @@ in the settings, and which calls are not in Apple's published SDK.
 **Shared** (used by several folders)
 - `AppInfo.swift`: the app's name, version and build, read from Info.plist while it runs; whether it runs from an
   Applications folder.
-- `Clipboard.swift`: puts text on the clipboard, plainly or INCOGNITO (marked, kept on this Mac, handed over only
+- `Clipboard.swift`: provides automatic and manual copy for screenshots, movies and transcripts. Dictation and TEXT can also use INCOGNITO (marked, kept on this Mac, handed over only
   when an app pastes, taken back later).
 - `EventCodes.swift`: named numbers for Esc, the trackpad gesture event and the scroll phases.
 - `EventTap.swift`: makes a tap on input events and runs it on a thread of its own.
@@ -205,10 +205,10 @@ in the settings, and which calls are not in Apple's published SDK.
   starts the hyper key and swiping again if they are switched on but not running, as after the `Watchdog`.
 - **SHOT and TEXT:** `Tools.run` → the Screen Recording check (macOS's question the first time; once it is allowed,
   the `Restart` card until Notch starts again) → `Selection.pick` → `Region.picture`
-  (ScreenCaptureKit) → SHOT: a PNG on the Desktop and the clipboard, then `Card.show`; TEXT: `readText` (Vision, off
+  (ScreenCaptureKit) → SHOT: a PNG on the Desktop and optionally the clipboard, then `Card.show`; TEXT: `readText` (Vision, off
   the main thread) → `Clipboard.put`.
 - **REC:** `Tools.run` → `Selection.pick`, which stays → `Session` (puts up the `Stage` and the `Strip`, and
-  prepares a `Recorder`) → REC again starts the file → STOP → `Tools.stop` → `Session.end` → `Card.show` →
+  prepares a `Recorder`) → REC again starts the file → STOP → `Tools.stop` → `Session.end` → optional file copy to the clipboard → `Card.show` →
   COMPRESS → `Compress.run`.
 - **DICTATE:** `Dictation.toggle` → the microphone's permission → `Quiet.begin` (unless HEAR is on) → the
   microphone's tap: each buffer goes to `MacSound.mix` (with HEAR on), `Loudness.take` and `Recognizer.hear` → words
@@ -217,7 +217,7 @@ in the settings, and which calls are not in Apple's published SDK.
 - **TRANSCRIBE:** the bar's key → `Choices` in the panel → `Transcribe.paste` (the clipboard's link; a channel or a
   playlist comes back for `Choices` to ask how many, then `Transcribe.take`) or `Recent.files` and `Transcribe.take`;
   or a drop on the shape → `Catch` → `Transcribe.drop`. Then, one recording at a time: `Scribe.transcribe` starts
-  Scribe's program and reads its lines → `Transcribe.working` → `Meter` on the notch → the text written to a file →
+  Scribe's program and reads its lines → `Transcribe.working` → `Meter` on the notch → the text written to a file → optional clipboard copy for each file →
   when nothing waits, `Transcribe.done` (the DONE band) and `TranscriptCard.show`. A channel or a playlist is first
   opened out into its recordings (`Scribe.list`). STOP: `Transcribe.stop` cancels the task, which ends the program.
 - **COMPRESS, for dropped videos:** The panel delegate captures the file URLs at drop time. Shrink keeps
@@ -267,6 +267,7 @@ be lost.
 | Key | Starts | What |
 |---|---|---|
 | `hidden` | "" | the parts switched off, e.g. "CAM,FAN" |
+| `autoCopyResults` | true | Automatically Copy Results for screenshots, recordings and transcripts |
 | `incognito` | false | INCOGNITO |
 | `effects` | true | SOUND EFFECTS |
 | `hyper` | false | Hyper Key |

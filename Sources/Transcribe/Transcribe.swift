@@ -255,9 +255,13 @@ import UniformTypeIdentifiers
             let transcript = try await item.model.provider.transcribe(input, speakers: item.speakers) { [weak self] now in self?.show(now) }
             try Task.checkCancellation()
             do {
+                let change = NSPasteboard.general.changeCount
                 guard let saved = try await transcript.save(in: folder ?? Transcribe.desktop, prefix: prefix) else { return fail("NO SPEECH FOUND") }
                 run.saved.append(saved.file)
                 run.last = (transcript.title, saved.text, saved.words)
+                if !Task.isCancelled, Clipboard.autoCopy(.transcript(saved.text), unlessChangedSince: change) == .failed {
+                    say("SAVED · COPY FAILED")
+                }
             } catch is CancellationError {
                 return
             } catch {

@@ -7,6 +7,7 @@ enum Prefs {
     static let hidden = "hidden"         // the parts switched off in Settings, e.g. "CAM,FAN": see `switchedOff`
     static let incognito = "incognito"   // INCOGNITO: dictation and TEXT show nothing and make no sound
     static let effects = "effects"       // the app's own ticks and clicks
+    static let autoCopyResults = "autoCopyResults"
     static let automaticUpdates = "automaticUpdates"
     static let nextUpdateCheck = "nextUpdateCheck"
     static let downloadedUpdate = "downloadedUpdate"
@@ -49,7 +50,7 @@ enum Prefs {
     /// What each setting is until it is changed. `register` puts these in place once, at launch; from then on a
     /// plain read (`bool(forKey:)`, `string(forKey:)`) gives this value for a setting that was never changed.
     static let defaults: [String: Any] = [
-        hidden: "", incognito: false, effects: true, automaticUpdates: true,
+        hidden: "", incognito: false, effects: true, autoCopyResults: true, automaticUpdates: true,
         hyper: false, swipe: false, snapHaptics: true,
         // 6144 is Control and Option; 6912 is all four modifiers, which is what Caps Lock sends as a hyper key.
         shortcut("SHOT"): "1,6144,⌃⌥S", shortcut("TEXT"): "17,6144,⌃⌥T", shortcut("REC"): "15,6144,⌃⌥R", shortcut("DICT"): "2,6912,⇪D",
