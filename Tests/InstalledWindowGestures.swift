@@ -201,6 +201,9 @@ struct GestureFailure: LocalizedError {
     try await waitFor("Filling a background app’s right tile activates it above the other app") {
         filled() && (try? assertOwns(CGPoint(x: room.minX + half / 2, y: point.y + 80))) != nil
     }
+    try await Task.sleep(for: .milliseconds(500))
+    try assertOwns(CGPoint(x: room.minX + half / 2, y: point.y + 80))
+    print("PASS The snapped window stays in front after the neighboring app finishes activation")
     if neighbor.isRunning { neighbor.terminate(); neighbor.waitUntilExit() }
     try await reset()
 

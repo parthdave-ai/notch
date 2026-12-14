@@ -7,6 +7,7 @@ What changed in each release of Notch, newest first. A version is three numbers,
 
 - Dropping a MOV, MP4 or M4V opens the video actions immediately. The choice stays open when you move away. Use the close button to skip it or the back button to change actions.
 - Drop more videos while Notch is working. Each drop keeps its place and you can choose a preset for a group. Compression runs in order, reports progress and continues past a failed file. Show in Finder selects the completed copies.
+- A background window that you snap comes to the front even when the other app is finishing activation.
 - Window snapping follows the display holding most of the window. On a larger display, Notch checks again after the app finishes adjusting its size. A new gesture or manual move takes priority.
 
 ## 0.10.44 - 2026-12-04

@@ -81,13 +81,8 @@ enum Windows {
                     return
                 }
                 let job = Job(target: target, place: place, pointer: pointer, lifted: lifted, request: request, haptic: haptic, room: room, app: app, window: window)
-                if place != .minimize && place != .close, request.current, lastGesture.withLock({ $0 == gesture }) {
-                    // AX position and size do not activate an app or change the order of sibling windows.
-                    if NSWorkspace.shared.frontmostApplication?.processIdentifier != target.app {
-                        _ = app.set(kAXFrontmostAttribute, kCFBooleanTrue)
-                    }
-                    _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-                    if window.settable(kAXMainAttribute) { _ = window.set(kAXMainAttribute, kCFBooleanTrue) }
+                if place != .minimize && place != .close {
+                    bringForward(job, gesture: gesture)
                 }
                 // The explicit sideways follow-up can reverse entry as soon as the exact window reports full screen.
                 // Other swipes finish a pending transition before applying their action.
@@ -124,6 +119,40 @@ enum Windows {
               (facts[3] as? Bool) != true, (facts[4] as? [AXUIElement])?.isEmpty != false,
               !target.fullScreen || full else { return nil }
         return (match, full)
+    }
+
+    /// An app that is still activating can reclaim the foreground after the first AX raise.
+    /// Only retry against that same app, while this remains the user's latest interaction.
+    private static func bringForward(_ job: Job, gesture: UUID) {
+        let pid = job.target.app
+        let previous = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        func raise() {
+            guard job.current, lastGesture.withLock({ $0 == gesture }) else { return }
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
+                _ = job.app.set(kAXFrontmostAttribute, kCFBooleanTrue)
+            }
+            _ = AXUIElementPerformAction(job.window, kAXRaiseAction as CFString)
+            if job.window.settable(kAXMainAttribute) { _ = job.window.set(kAXMainAttribute, kCFBooleanTrue) }
+        }
+        raise()
+        guard let previous, previous != pid else { return }
+        for delay in [0.15, 0.35] {
+            queue.asyncAfter(deadline: .now() + delay) {
+                guard job.current, lastGesture.withLock({ $0 == gesture }),
+                      NSWorkspace.shared.frontmostApplication?.processIdentifier == previous,
+                      !interacted(since: job.lifted),
+                      job.window.bool(kAXMinimizedAttribute) != true else { return }
+                raise()
+            }
+        }
+    }
+
+    private static func interacted(since start: Double) -> Bool {
+        let elapsed = CACurrentMediaTime() - start
+        return CGEventSource.buttonState(.combinedSessionState, button: .left) ||
+            [.leftMouseDown, .rightMouseDown, .keyDown].contains {
+                CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) <= elapsed
+            }
     }
 
     /// An app can replace its Accessibility element during a Space transition. Reacquire the same window,
@@ -200,9 +229,7 @@ enum Windows {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                 let latestRoom = Windows.room(at: job.pointer, fallback: job.target.frame)
                 queue.async {
-                    guard job.current, !latestRoom.isEmpty,
-                          CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown) > CACurrentMediaTime() - job.lifted,
-                          !CGEventSource.buttonState(.combinedSessionState, button: .left) else { return }
+                    guard job.current, !latestRoom.isEmpty, !interacted(since: job.lifted) else { return }
                     var currentJob = job
                     currentJob.room = latestRoom
                     if fresh, let live = reacquire(currentJob) { currentJob.window = live }
