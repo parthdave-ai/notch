@@ -42,15 +42,15 @@ enum Windows {
     }
 
     static func displayBounds(at pointer: CGPoint, fallback: CGRect) -> (screen: CGRect, room: CGRect) {
-        guard let main = NSScreen.screens.first else { return (.zero, .zero) }
-        let height = main.frame.height
+        let screens = NSScreen.screens
+        guard let main = screens.first else { return (.zero, .zero) }
+        let height = main.frame.maxY
         func quartz(_ frame: CGRect) -> CGRect {
             CGRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)
         }
-        let center = CGPoint(x: fallback.midX, y: fallback.midY)
-        let screen = NSScreen.screens.first { quartz($0.frame).contains(pointer) }
-            ?? (fallback.width > 0 ? NSScreen.screens.first { quartz($0.frame).contains(center) } : nil)
-            ?? main
+        let frames = screens.map { quartz($0.frame) }
+        guard let index = WindowList.display(for: fallback, at: pointer, in: frames) else { return (.zero, .zero) }
+        let screen = screens[index]
         return (quartz(screen.frame), quartz(screen.visibleFrame))
     }
 
@@ -190,19 +190,32 @@ enum Windows {
             guard pause > 0 else { return minimize(job) }
             return queue.asyncAfter(deadline: .now() + pause) { if job.current { minimize(job) } }   // unless a newer swipe came
         }
-        // Fresh out of full screen, macOS may still put the window back where it was before as the Space transition
-        // finishes: verify at 0.3 s and 0.65 s with a fresh Desktop `visibleFrame` and re-apply placement if moved.
-        guard let placed = place(job, onLanding: { confirm(job) }), fresh else { return }
-        for delay in [0.3, 0.65] {
+        guard let placed = place(job, onLanding: { confirm(job) }) else { return }
+        // Some apps clamp the first resize to their previous display until the next layout pass.
+        // A Space exit can also restore the old frame even after a successful first readback.
+        let requested = job.place.frame(in: job.room)
+        let short = placed.width + 2 < requested.width || placed.height + 2 < requested.height
+        guard fresh || short || job.place == .fill else { return }
+        for delay in (fresh ? [0.3, 0.65] : [0.19, 0.45]) {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                 let latestRoom = Windows.room(at: job.pointer, fallback: job.target.frame)
                 queue.async {
-                    guard job.current else { return }
+                    guard job.current, !latestRoom.isEmpty,
+                          CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown) > CACurrentMediaTime() - job.lifted,
+                          !CGEventSource.buttonState(.combinedSessionState, button: .left) else { return }
                     var currentJob = job
-                    if latestRoom.width > 0 { currentJob.room = latestRoom }
-                    if let live = reacquire(currentJob) { currentJob.window = live }
-                    let want = currentJob.place.frame(in: currentJob.room)
-                    guard let now = currentJob.window.frame, !near(now, want.width > 0 ? want : placed, within: 1) else { return }
+                    currentJob.room = latestRoom
+                    if fresh, let live = reacquire(currentJob) { currentJob.window = live }
+                    let want = currentJob.place.frame(in: latestRoom)
+                    guard let now = currentJob.window.frame, !near(now, want, within: 1) else { return }
+                    if !fresh {
+                        guard near(latestRoom, job.room, within: 2),
+                              NSWorkspace.shared.frontmostApplication?.processIdentifier == job.target.app,
+                              near(now, placed, within: 2) || near(now.origin, want.origin, within: 2),
+                              now.width + 2 < want.width || now.height + 2 < want.height,
+                              currentJob.window.bool("AXFullScreen") != true,
+                              currentJob.window.bool(kAXMinimizedAttribute) != true else { return }
+                    }
                     place(currentJob)
                 }
             }

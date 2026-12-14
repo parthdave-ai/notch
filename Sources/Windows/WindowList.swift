@@ -61,6 +61,23 @@ enum WindowList {
         let seen: Bool             // it is drawn at all: one that is fully see-through (alpha 0) is not
     }
 
+    /// A window straddling screens belongs to the one containing more of it. Use the title-bar
+    /// point for ties, a missing frame, or a window that just lost its display.
+    static func display(for window: CGRect, at pointer: CGPoint, in screens: [CGRect]) -> Int? {
+        var best = screens.firstIndex { $0.contains(pointer) }
+        var largest: CGFloat = 0
+        for (index, screen) in screens.enumerated() {
+            let overlap = screen.intersection(window)
+            guard !overlap.isEmpty else { continue }
+            let area = overlap.width * overlap.height
+            if area > largest || (area == largest && screen.contains(pointer)) {
+                largest = area
+                best = index
+            }
+        }
+        return best
+    }
+
     /// The windows on screen now, front to back, without the desktop's own.
     static func read() -> [Entry] {
         (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[CFString: Any]] ?? []).map {

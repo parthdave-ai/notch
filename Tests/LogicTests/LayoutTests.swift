@@ -450,3 +450,16 @@ private func standardWindow(frame: CGRect = CGRect(x: 100, y: 100, width: 900, h
     #expect(gesture.destination(.fill, current: place, dx: 0, dy: -10, time: 4.55) == .fill)
     #expect(gesture.destination(.fill, current: place, dx: 0, dy: -11, time: 4.56) == .full)
 }
+
+@Test func snapDisplayFollowsWindowAreaAndUsesThePointerToBreakTies() {
+    let laptop = CGRect(x: -1512, y: 0, width: 1512, height: 982)
+    let monitor = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+    let above = CGRect(x: -500, y: -1440, width: 2560, height: 1440)
+    let displays = [laptop, monitor, above]
+    let pointer = CGPoint(x: -30, y: 52)
+    #expect(WindowList.display(for: CGRect(x: -100, y: 42, width: 1500, height: 900), at: pointer, in: displays) == 1)
+    #expect(WindowList.display(for: CGRect(x: -600, y: 42, width: 1200, height: 900), at: pointer, in: displays) == 0)
+    #expect(WindowList.display(for: above, at: .zero, in: displays) == 2)
+    #expect(WindowList.display(for: .zero, at: pointer, in: displays) == 0)
+    #expect(WindowList.display(for: .zero, at: pointer, in: []) == nil)
+}

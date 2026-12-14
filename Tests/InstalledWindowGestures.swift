@@ -75,6 +75,45 @@ struct GestureFailure: LocalizedError {
         try await Task.sleep(for: .milliseconds(300))
     }
     try await Task.sleep(for: .milliseconds(500))
+    if CommandLine.arguments.contains("--displays") {
+        let screens = NSScreen.screens.sorted { $0.visibleFrame.width < $1.visibleFrame.width }
+        guard screens.count > 1 else { throw GestureFailure("Connect a second display for this test.") }
+        for display in screens + [screens[0]] {
+            let room = display.visibleFrame
+            window.setFrame(CGRect(x: room.midX - 340, y: room.midY - 210, width: 680, height: 420), display: true)
+            try await Task.sleep(for: .milliseconds(120))
+            let point = titlePoint()
+            try startUp(at: point)
+            scroll(.ended, at: point)
+            try await Task.sleep(for: .milliseconds(650))
+            print("Display", display.localizedName, "expected", room, "actual", window.frame)
+            guard !window.styleMask.contains(.fullScreen), window.screen == display,
+                  abs(window.frame.minX - room.minX) <= 2, abs(window.frame.minY - room.minY) <= 2,
+                  abs(window.frame.maxX - room.maxX) <= 2, abs(window.frame.maxY - room.maxY) <= 2
+            else { throw GestureFailure("The moved window must fill the destination display’s work area.") }
+        }
+        print("PASS Desktop fill follows the window across displays and back")
+        let small = screens[0].visibleFrame, large = screens[screens.count - 1].visibleFrame
+        if small.width + 100 < large.width {
+            // Simulate an app retaining the old display’s limits during its first layout on the new screen.
+            window.maxSize = small.size
+            window.setFrame(CGRect(x: large.minX + 60, y: large.midY - 220, width: small.width, height: 440), display: true)
+            try await Task.sleep(for: .milliseconds(100))
+            let point = titlePoint()
+            try startUp(at: point)
+            scroll(.ended, at: point)
+            try await Task.sleep(for: .milliseconds(130))
+            window.maxSize = NSSize(width: 10000, height: 10000)
+            try await Task.sleep(for: .milliseconds(620))
+            print("After delayed layout", window.frame)
+            guard abs(window.frame.width - large.width) <= 2, abs(window.frame.height - large.height) <= 2,
+                  abs(window.frame.minX - large.minX) <= 2, abs(window.frame.maxY - large.maxY) <= 2 else {
+                throw GestureFailure("The destination must be filled once the old display’s size limit clears.")
+            }
+            print("PASS Recovered from a temporary limit at the source display’s size")
+        }
+        return
+    }
     var point = titlePoint()
     try startUp(at: point)
     try await waitFor("First upward push fills the desktop before lifting") { filled() }
