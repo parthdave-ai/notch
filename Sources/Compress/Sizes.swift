@@ -9,6 +9,7 @@ struct Sizes: View {
 
     var body: some View {
         let canTranscribe = !Prefs.isSwitchedOff("SCRIBE")
+        let issue = canTranscribe ? transcribe.model.provider.setupIssue : nil
         let sizing = video.choosing || !canTranscribe
         let batch = video.files.count > 1
         VStack(spacing: 0) {
@@ -48,6 +49,7 @@ struct Sizes: View {
                     Tile(action: { shrink.transcribe(video.id, with: transcribe) }) {
                         face("SCRIBE", "TRANSCRIBE")
                     }
+                    .disabled(issue != nil).opacity(issue == nil ? 1 : 0.4)
                     Tile(last: true, action: {
                         choseAt = Date()
                         withAnimation(spring) { shrink.chooseSize(video.id, showing: true) }
@@ -58,7 +60,7 @@ struct Sizes: View {
                 }
                 .frame(height: 75)
             }
-            if let issue = transcribe.model.provider.setupIssue, !sizing {
+            if let issue, !sizing {
                 Text(issue).font(mono(11)).foregroundStyle(gray).padding(.bottom, 10)
             }
         }

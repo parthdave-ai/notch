@@ -126,9 +126,6 @@ import UniformTypeIdentifiers
     /// A file picked from CHOOSE FILE's list, or a dropped video once TRANSCRIBE is chosen for it.
     func take(_ file: URL) { add([.recording(file.path, title: nil)]) }
 
-    /// Whether TRANSCRIBE can be offered at all: switched on, with the selected engine ready.
-    var ready: Bool { !Prefs.isSwitchedOff("SCRIBE") && model.provider.setupIssue == nil }
-
     /// File drops and the video chooser both enter the same queue.
     @discardableResult func take(_ files: [URL]) -> Bool {
         add(files.map { .recording($0.path, title: nil) })
