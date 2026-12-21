@@ -3,6 +3,12 @@
 What changed in each release of Notch, newest first. A version is three numbers, like 1.0.0, and its git tag is
 `v1.0.0`. The part under a version becomes its release notes on GitHub (`release.sh` copies it).
 
+## 0.10.48 - 2026-12-21
+
+- Keep **MIC** and **MAC** on to record both sides of an interview in one MP4. You can also set **Microphone** and **Computer Audio** independently in Settings → Recording. Notch remembers your choices.
+- If your AirPods disconnect or your call changes microphones, Notch looks for the call input, the macOS default and the built-in microphone while screen and computer audio continue. It retries a stalled input and keeps the previous working mic until a replacement sends audio.
+- Watch the two live meters separately. **RETRY** means a source stopped sending audio. **SILENT** means the mic is sending silence. Check your mute switch or input. A disconnect can leave a brief gap while the next mic starts.
+
 ## 0.10.47 - 2026-12-14
 
 - Press ⌘V after taking a screenshot, finishing a screen recording or transcribing a file. Notch copies the image, video file or transcript text as soon as it saves. With multiple transcripts the latest completed one is ready to paste.

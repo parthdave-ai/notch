@@ -181,6 +181,7 @@ enum Tool: String {
                     let length = seconds.isFinite ? max(0, Int(seconds)) : 0   // the file's own length, which is what will play
                     let shown = Card.show(url, picture: try? await frames.image(at: .zero).image, title: Format.duration(length), recording: true, on: session.region.screen)
                     if copy == .failed { say("REC SAVED · COPY FAILED") }
+                    else if session.audioInterrupted { say("SAVED · AUDIO GAP") }
                     else if !shown { say(Card.isRecovered(url) ? "SAVED IN RECOVERY FOLDER" : "SAVED TO DESKTOP") }
                 } else {
                     say(stoppedDuringStart ? "RECORDING CANCELED" : "REC FAILED")

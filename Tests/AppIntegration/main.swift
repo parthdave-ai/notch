@@ -131,12 +131,16 @@ struct CheckFailure: Error, CustomStringConvertible {
         await tools.finishForQuit()
         for tool in [Tool.rec, .shot, .text] { tools.run(tool) }
         try check(!tools.working && !tools.busy && tools.status == nil, "Capture shortcuts cannot restart work during quit")
+        try await MicrophoneCaptureFixtures.verify()
+        try check(true, "A stalled mic switches to the built-in input and late callbacks after Stop are ignored")
         let calls = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: calls, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: calls) }
         for preset in RecordingQuality.allCases {
             try await CallRecordingFixtures.verify(in: calls, preset: preset, mic: true, sound: true)
             try check(true, preset.rawValue + " saves both independent voices on one stereo playback track")
+            try await CallRecordingFixtures.verify(in: calls, preset: preset, mic: true, sound: true, switchInputs: true)
+            try check(true, preset.rawValue + " preserves computer audio through a mic disconnect and both voices after fallback and reconnect")
         }
         for (mic, sound) in [(true, false), (false, true), (false, false)] {
             try await CallRecordingFixtures.verify(in: calls, preset: .balanced, mic: mic, sound: sound)
@@ -401,7 +405,7 @@ struct CheckFailure: Error, CustomStringConvertible {
                 let prefs = UserDefaults.standard
                 let domain = prefs.persistentDomain(forName: Bundle.main.bundleIdentifier!) ?? [:]
                 defer {
-                    for key in [Prefs.quality, Prefs.fps] {
+                    for key in [Prefs.quality, Prefs.fps, Prefs.option("MIC"), Prefs.option("SOUND")] {
                         if let saved = domain[key] { prefs.set(saved, forKey: key) } else { prefs.removeObject(forKey: key) }
                     }
                 }
@@ -414,6 +418,17 @@ struct CheckFailure: Error, CustomStringConvertible {
                     try await waitFor("Recording preference did not change to " + label) { prefs.string(forKey: key) == expected }
                 }
                 passed.append("The recording segments save quality and frame rate")
+                for (label, key, other) in [("Microphone", "MIC", "SOUND"), ("Computer Audio", "SOUND", "MIC")] {
+                    let original = prefs.bool(forKey: Prefs.option(key)), unchanged = prefs.bool(forKey: Prefs.option(other))
+                    for value in [!original, original] {
+                        guard let item = elements(in: window).first(where: { labels($0).contains(label) && $0.string(kAXRoleAttribute) == kAXCheckBoxRole }),
+                              AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else { throw CheckFailure("Cannot toggle " + label) }
+                        try await waitFor("Audio selection did not persist") {
+                            prefs.bool(forKey: Prefs.option(key)) == value && prefs.bool(forKey: Prefs.option(other)) == unchanged
+                        }
+                    }
+                }
+                passed.append("The two recording audio switches save independently")
             }
             if page == "Shortcuts" {
                 try check(elements(in: window).filter { item in

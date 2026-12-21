@@ -21,9 +21,14 @@ final class CallAudio {
         origin = time
         read = 0; micEnd = 0; soundEnd = 0
         blocks.removeAll()
+        inputChanged()
+        sound.converter = nil
+    }
+
+    /// Keep the pending stereo blocks and the movie clock when only the microphone changes.
+    func inputChanged() {
         echo = SpeakerEcho()
         mic.converter = nil
-        sound.converter = nil
     }
 
     private func frame(at time: CMTime) -> Int64 {
@@ -104,7 +109,7 @@ final class CallAudio {
         return sample
     }
 
-    /// ScreenCaptureKit delivers the mic in its device format. Keep a resampler per source across callbacks.
+    /// Keep a resampler per source across callbacks.
     private final class PCM {
         let format: AVAudioFormat
         var converter: AVAudioConverter?

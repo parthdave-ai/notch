@@ -13,7 +13,21 @@ import AVFoundation
     private(set) var started: Date?     // begins when the file opens, and moves forward by each completed pause
     var paused: Date?      // when the pause key was pressed; nil while it records
     var shape = UserDefaults.standard.integer(forKey: Prefs.camShape)   // the camera tile's shape: 0 rectangle, 1 square, 2 circle; remembered
-    var loudness = 0.0     // how loud it is right now, 0 to 1, for the meter in the strip
+    struct Meter: Equatable {
+        var level = 0.0
+        var state = RecordingLevels.Reading.State.live
+
+        mutating func update(_ reading: RecordingLevels.Reading) {
+            let next = Meter(level: reading.level(after: level), state: reading.state)
+            if next != self { self = next }
+        }
+    }
+
+    private(set) var micMeter = Meter()
+    private(set) var macMeter = Meter()
+    private(set) var inputName = ""
+    private(set) var audioInterrupted = false
+    private var warning: String?
     let region: Region
     private let frame: Selection   // the dim and the white outline; the red frame once recording
     private let stage: Stage       // click marks and camera tile
@@ -54,7 +68,7 @@ import AVFoundation
         strip.orderFrontRegardless()
         if !switchedOn.contains("MIC") {
             tools.say(switchedOn.contains("SOUND") ? "MIC OFF · COMPUTER AUDIO ONLY" : "RECORDING WITHOUT AUDIO")
-        } else if !switchedOn.contains("SOUND") { tools.say("SOUND OFF · MICROPHONE ONLY") }
+        } else if !switchedOn.contains("SOUND") { tools.say("MAC AUDIO OFF · MIC ONLY") }
     }
 
     /// MIC and CAM need the system's permission; the other options need none.
@@ -127,11 +141,11 @@ import AVFoundation
             } catch {
                 if !Task.isCancelled, tools.owns(self) {
                     if error is RecordingMicrophone.Unavailable || (error as? SCStreamError)?.code == .failedToStartMicrophoneCapture {
-                        tools.cancel("MIC UNAVAILABLE · RETRY WITH MIC OFF")
+                        tools.cancel("MIC UNAVAILABLE · CHECK INPUT")
                         return recorder
                     }
                     if (error as? SCStreamError)?.code == .failedToStartAudioCapture {
-                        tools.cancel("MAC AUDIO UNAVAILABLE · RETRY OR TURN SOUND OFF")
+                        tools.cancel("MAC AUDIO UNAVAILABLE · RETRY OR TURN MAC AUDIO OFF")
                         return recorder
                     }
                     if (error as? SCStreamError)?.code != .userDeclined {
@@ -145,22 +159,36 @@ import AVFoundation
     }
 
     private func startMeter(_ recorder: Recorder) {
-        guard switchedOn.contains("MIC") || switchedOn.contains("SOUND") else { return }
+        let mic = switchedOn.contains("MIC"), mac = switchedOn.contains("SOUND")
+        guard mic || mac else { return }
         meter = Task {
-            // Jump up to a louder sound at once and fall back slowly after it.
-            // Loudness is shown the way ears hear it: every 6 dB quieter is one eighth of the block less.
-            // Not dictation's scale (Loudness, -50 to -10 dB), on purpose: this one is full only at the loudest sound a file can hold, that one for loud speech.
-            var micStalled = false
             while (try? await Task.sleep(for: .milliseconds(33))) != nil {
-                if switchedOn.contains("MIC"), recorder.microphoneStalled != micStalled {
-                    micStalled.toggle()
-                    tools.say(micStalled ? "MIC STOPPED · CHECK INPUT" : "MIC RESTORED", stays: micStalled)
-                }
-                let heard = max(0, 1 + log10(Double(recorder.loudest())) * 20 / 48)
-                let shown = max(heard, loudness - 0.04)
-                if shown != loudness { loudness = shown }
+                let levels = recorder.readLevels()
+                if mic { micMeter.update(levels.mic) }
+                if mac { macMeter.update(levels.mac) }
+                let changed = !inputName.isEmpty && inputName != levels.name
+                if inputName != levels.name { inputName = levels.name }
+                let issue: String?
+                if micMeter.state == .missing { issue = "MIC LOST · RETRYING" }
+                else if macMeter.state == .missing { issue = "MAC AUDIO LOST · RETRYING" }
+                else if micMeter.state == .silent { issue = "MIC SILENT · CHECK MUTE" }
+                else { issue = nil }
+                if issue != warning {
+                    if micMeter.state == .missing || macMeter.state == .missing { audioInterrupted = true }
+                    warning = issue
+                    tools.say(issue ?? "AUDIO RESTORED", stays: issue != nil)
+                } else if changed && issue == nil { tools.say("MIC SWITCHED") }
             }
         }
+    }
+
+    private func stopMeter() {
+        meter?.cancel()
+        meter = nil
+        if let warning, tools.status == warning { tools.status = nil }
+        warning = nil
+        micMeter = Meter()
+        macMeter = Meter()
     }
 
     /// One of the three shape keys beside the camera key was pressed.
@@ -190,14 +218,12 @@ import AVFoundation
             self.paused = nil
             if let recorder {
                 recorder.resume()
-                _ = recorder.loudest()   // exclude samples metered while paused
                 startMeter(recorder)
             }
         } else {
             paused = Date()
             recorder?.pause()
-            meter?.cancel()
-            loudness = 0
+            stopMeter()
         }
         frame.paused = paused != nil
     }
@@ -205,9 +231,8 @@ import AVFoundation
     /// Takes everything off the screen and finishes the file. Returns nil if nothing was recorded.
     func end() async throws -> URL? {
         starting?.cancel()
-        if tools.status == "MIC STOPPED · CHECK INPUT" { tools.status = nil }
         Sound.heldBack = tools.isRecording
-        meter?.cancel()
+        stopMeter()
         clicks.map(NSEvent.removeMonitor)
         clicks = nil
         frame.close()

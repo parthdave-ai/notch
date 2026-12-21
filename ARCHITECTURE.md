@@ -118,10 +118,11 @@ in the settings, and which calls are not in Apple's published SDK.
 
 **Recording**
 - `Session.swift`: one recording, from the options strip to the finished file.
-- `Recorder.swift`: the screen, the Mac's sound and the microphone, straight into an HEVC file; pause and resume.
+- `Recorder.swift` keeps ScreenCaptureKit video and computer audio running while the microphone changes. It retries missing computer audio callbacks independently and writes the movie on the recorder queue.
+- `MicrophoneCapture.swift` manages AVFoundation inputs on a separate control queue. `RecordingMicrophone.swift` discovers the call, default and built-in inputs. `MicrophoneRoute.swift` hands off on a replacement’s first valid sample, aligns each device clock and rejects stale callbacks. `RecordingLevels.swift` tracks each signal separately for the strip.
 - `CallAudio.swift` aligns the microphone and computer audio on the capture clock and feeds one stereo playback track. `SpeakerEcho.swift` uses the computer audio as a reference to reduce matching speaker leakage.
 - `RecordingQuality.swift` sizes the stream before hardware encoding. SMALL fits 720p, BALANCED fits 1080p, and SHARP uses native pixels. ScreenCaptureKit samples the same source rectangle for all three.
-- `Strip.swift`: the row of keys beside the region: the options (CAM only on a Mac with a camera), start, pause, stop and the clock.
+- `Strip.swift`: the row of keys beside the region: the options (CAM only on a Mac with a camera), start, separate MIC and MAC meters, pause, stop and the clock.
 - `Stage.swift`: a bounded camera tile and optional click-through click marks. The capture filter includes only enabled overlays.
 - `RecordingBorder.swift`: four narrow edges around the chosen region keep the desktop underneath free of recording controls.
 

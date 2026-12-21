@@ -25,6 +25,8 @@ let logic = [
     "Recording/RecordingBorder.swift",
     "Recording/RecordingFrameOrder.swift",
     "Recording/RecordingMicrophone.swift",
+    "Recording/MicrophoneRoute.swift",
+    "Recording/RecordingLevels.swift",
     "Recording/RecordingQuality.swift",
     "Recording/RecordingEncoderFailure.swift",
     "Windows/Layout.swift",

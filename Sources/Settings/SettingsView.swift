@@ -27,6 +27,8 @@ struct SettingsView: View {
     private var switchedOff: Set<String> { Prefs.switchedOff(offNames) }
     @AppStorage(Prefs.quality) private var quality = "BALANCED"   // the recorder reads these two when a recording is set up
     @AppStorage(Prefs.fps) private var fps = 60
+    @AppStorage(Prefs.option("MIC")) private var recordMic = true
+    @AppStorage(Prefs.option("SOUND")) private var recordSound = true
     @State private var loginStatus = SMAppService.Status.notRegistered
     @State private var loginChangeFailed = false
     @State private var setting: String?   // the tool whose shortcut is waiting for a key press
@@ -367,6 +369,10 @@ struct SettingsView: View {
 
     /// How a recording is made: its quality and frames a second.
     @ViewBuilder private var recording: some View {
+        switchRow("Microphone", icon: "mic", detail: "Your voice · Follows input changes", on: recordMic) { recordMic.toggle() }
+        Divider()
+        switchRow("Computer Audio", icon: "speaker.wave.2", detail: "Calls and other audio playing on your Mac", on: recordSound) { recordSound.toggle() }
+        Divider()
         let effective = RecordingQuality(saved: quality)
         choice("Quality", RecordingQuality.allCases.map(\.rawValue), effective.rawValue) { quality = $0 }
         Text(effective.resolutionLabel).font(mono(10)).foregroundStyle(.secondary).padding(.bottom, 7)

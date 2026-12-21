@@ -3,7 +3,7 @@ import AVFoundation
 
 /// Feed known, independently identifiable voices through the real recorder and decode its published MP4.
 enum CallRecordingFixtures {
-    static func verify(in folder: URL, preset: RecordingQuality, mic: Bool, sound: Bool) async throws {
+    static func verify(in folder: URL, preset: RecordingQuality, mic: Bool, sound: Bool, switchInputs: Bool = false) async throws {
         let recorder = Recorder()
         let types = recorder.configureInputs(width: 96, height: 64, preset: preset, fps: 30, mic: mic, sound: sound)
         guard types.contains(.microphone) == mic, types.contains(.audio) == sound else { throw CheckFailure("Missing capture output") }
@@ -12,12 +12,24 @@ enum CallRecordingFixtures {
         try await recorder.start(to: file, at: start)
         recorder.receive(try picture(at: start), .screen)
         let stereo = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 2, interleaved: true)!
-        let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 44_100, channels: 1, interleaved: true)!
+        let headsetRate = switchInputs ? 16_000 : 44_100
+        let headset = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(headsetRate), channels: 1, interleaved: true)!
+        let internalMic = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: true)!
+        var route = MicrophoneRoute()
+        let origin = ContinuousClock.now
+        let connected = RecordingMicrophone(defaultID: "headset", availableIDs: ["headset", "mac"], activeIDs: ["headset"],
+                                             unknownActivity: false, unidentifiedInput: false, builtInID: "mac")
+        var attempt: MicrophoneRoute.Attempt?
         // Different device rates and callback order; the mic arrives 10 ms after the earliest Mac buffer.
         for block in 0..<95 {
             let time = start + CMTime(value: Int64(block), timescale: 50)
-            let voice: [Float] = (0..<882).map { sample in
-                Float(0.14 * sin(2 * Double.pi * 1141 * Double(block * 882 + sample) / 44_100))
+            let fallback = switchInputs && (25..<65).contains(block)
+            let mono = fallback ? internalMic : headset
+            let count = Int(mono.sampleRate) / 50
+            let frequency = fallback ? 1453.0 : 1141.0
+            let voice: [Float] = (0..<count).map { sample in
+                let phase = Double(block * count + sample) / mono.sampleRate
+                return Float(0.14 * sin(2 * Double.pi * frequency * phase))
             }
             var music = [Float]()
             for sample in 0..<960 {
@@ -26,7 +38,24 @@ enum CallRecordingFixtures {
                 music.append(Float(0.18 * sin(phase * 673)))
             }
             func microphone() throws {
-                if mic { recorder.receive(try CallAudio.sample(voice, format: mono, at: time + CMTime(value: 1, timescale: 100)), .microphone) }
+                guard mic else { return }
+                var newName: String?
+                if switchInputs {
+                    let now = origin + .milliseconds(20 * block)
+                    if block == 25 {
+                        let none = RecordingMicrophone(defaultID: "headset", availableIDs: [], activeIDs: ["headset"],
+                                                       unknownActivity: false, unidentifiedInput: false)
+                        _ = route.reconcile(none, at: now)
+                    }
+                    if (25..<45).contains(block) { return } // longer than the mixer's jitter window
+                    let state = fallback ? RecordingMicrophone(defaultID: "headset", availableIDs: ["mac"], activeIDs: ["headset"],
+                                                               unknownActivity: false, unidentifiedInput: false, builtInID: "mac") : connected
+                    if let next = route.reconcile(state, at: now) { attempt = next; newName = next.id }
+                    guard let attempt, route.accept(attempt, at: now), attempt.id == (fallback ? "mac" : "headset")
+                    else { throw CheckFailure("The replacement microphone never took over") }
+                }
+                recorder.receive(try CallAudio.sample(voice, format: mono, at: time + CMTime(value: 1, timescale: 100)),
+                                 .microphone, newInput: newName)
             }
             if !block.isMultiple(of: 2) { try microphone() }
             if sound { recorder.receive(try CallAudio.sample(music, format: stereo, at: time), .audio) }
@@ -58,14 +87,26 @@ enum CallRecordingFixtures {
             }
         }
         guard reader.status == .completed, decoded.count >= channels * 72_000 else { throw CheckFailure("Incomplete decoded audio") }
-        func amplitude(_ hz: Int, channel: Int) -> Double {
+        func amplitude(_ hz: Int, channel: Int, frames: Range<Int> = 24_000..<72_000) -> Double {
             var real = 0.0, imag = 0.0
-            for i in 24_000..<72_000 {
+            for i in frames {
                 let value = Double(decoded[i * channels + channel])
                 let angle = Double(i) * 2 * Double.pi * Double(hz) / 48_000
                 real += cos(angle) * value; imag += sin(angle) * value
             }
-            return hypot(real, imag) / 24_000
+            return hypot(real, imag) * 2 / Double(frames.count)
+        }
+        if switchInputs {
+            guard decoded.count >= channels * 84_000 else { throw CheckFailure("Lost the end after switching microphones") }
+            for channel in 0..<channels {
+                for (range, voice) in [(4800..<19200, 1141), (28800..<38400, 0), (48000..<57600, 1453), (69600..<84000, 1141)] {
+                    let far = amplitude(channel == 0 ? 389 : 673, channel: channel, frames: range)
+                    let local = amplitude(voice == 0 ? 1141 : voice, channel: channel, frames: range)
+                    guard far > 0.10, voice == 0 ? local < 0.015 : local > 0.09
+                    else { throw CheckFailure("Lost a source at frame " + String(range.lowerBound) + " during input changes") }
+                }
+            }
+            return
         }
         for channel in 0..<channels {
             let local = amplitude(1141, channel: channel), far = amplitude(channel == 0 ? 389 : 673, channel: channel)

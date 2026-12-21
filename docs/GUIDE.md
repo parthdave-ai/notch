@@ -14,7 +14,7 @@ Back to the [front page](../README.md).
 - **TEXT.** Drag over any text on the screen, even text you cannot select. It is read on your Mac and copied, with its
   line breaks and indents.
 - **REC.** Drag over part of the screen and record it. Add your camera (CAM), your voice (MIC), what the Mac plays
-  (SOUND) and your clicks (CLICKS). Pause when you like. Notch saves the recording to your Desktop and copies the video file by default. Hover over an icon to reveal **Copy file**, **Compress**, or **Show in Finder**. After copying, press ⌘V in an app that accepts files. **More → Save a copy as…** saves to another folder. After compression, **Copy smaller file** copies the smaller movie.
+  (MAC) and your clicks (CLICKS). Pause when you like. Notch saves the recording to your Desktop and copies the video file by default. Hover over an icon to reveal **Copy file**, **Compress**, or **Show in Finder**. After copying, press ⌘V in an app that accepts files. **More → Save a copy as…** saves to another folder. After compression, **Copy smaller file** copies the smaller movie.
 - **DICTATE.** Talk, and your words appear under the notch. Click the model name under the words to switch while speaking. The microphone stays open, earlier speech stays in the same transcript, and your choice carries over to the next dictation. Stop with the shortcut or click the words or meter. The text goes
   into the text box you are in, and onto the clipboard. While you talk, the Mac's sound is off, so the microphone hears
   only you. Or switch on HEAR THE MAC'S SOUND TOO, and what the Mac plays is written down as well: the other side of a
@@ -146,7 +146,7 @@ stands, and opens its list there.
 
 | Permission | For | Why | macOS asks |
 |---|---|---|---|
-| Screen & System Audio Recording | SHOT, TEXT, REC | To see the part of the screen you chose. In a recording with SOUND on, also to hear what the Mac plays | at the first SHOT, TEXT or REC |
+| Screen & System Audio Recording | SHOT, TEXT, REC | To see the part of the screen you chose. In a recording with MAC on, also to hear what the Mac plays | at the first SHOT, TEXT or REC |
 | Microphone | DICTATE; MIC in a recording | To hear you | at the first dictation; the first time you start a recording with MIC on |
 | Speech Recognition | DICTATE | To turn your speech into text, on this Mac | at the first dictation, if macOS asks for it at all |
 | Camera | MIRROR; CAM in a recording | To show you | at the first MIRROR; the first time you switch CAM on |
@@ -165,7 +165,7 @@ Good to know:
   again, and macOS asks.
 - **Before you take Accessibility away**, switch Hyper Key and Window Snapping off. Taking it away from
   an app while such a keyboard or trackpad watch runs has been reported to freeze the keyboard and pointer.
-- **System Audio Recording:** macOS asks once. After a no, only its switch in Privacy & Security turns it on. SOUND in
+- **System Audio Recording:** macOS asks once. After a no, only its switch in Privacy & Security turns it on. MAC in
   a recording needs nothing extra: it comes with Screen Recording.
 - **MIC in a recording** asks at Start and continues when you allow access. If access was denied, enable it in Privacy & Security or turn MIC off in the strip. Switching CAM on for the first time closes the selection while macOS asks for camera access.
 - **Desktop:** macOS may ask once whether Notch may use your Desktop folder, where shots and recordings go. The
@@ -220,7 +220,7 @@ Good to know:
 
 ![Pinned MacBook preview with the enabled gauges and tools](images/settings-preview.png)
 
-SET opens seven pages. **Quit Notch** is always visible at the bottom of the sidebar. You can also press **⌘Q** while Settings is open. The preview stays at the same height on every page. Long pages scroll independently, with space between the controls and the scrollbar. The display preview uses example readings and follows the gauges and tools you enable. Hover over a tool in the preview to see its name. **Notch** controls which gauges and tools appear. **Speech** has separate tabs for dictation and files. **Recording** holds quality and frame rate. **Window Snapping** has a hands-on tutorial. Choose a gesture or click the illustrated desktop to start practicing. Move the pointer and click again to snap the sample. You can also swipe or pinch on its title bar, or press Watch for a demonstration. Reset brings it back. The tutorial works with snapping switched off. **Hyper Key** shows a MacBook keyboard in the pinned header. The Caps Lock light and the four modifier keys show when Hyper Key is active. Switch Hyper Key on or off beside the page title. **Shortcuts** lets you change the keys assigned to each tool. **System** holds startup, privacy, permissions and the diagnostic report.
+SET opens seven pages. **Quit Notch** is always visible at the bottom of the sidebar. You can also press **⌘Q** while Settings is open. The preview stays at the same height on every page. Long pages scroll independently, with space between the controls and the scrollbar. The display preview uses example readings and follows the gauges and tools you enable. Hover over a tool in the preview to see its name. **Notch** controls which gauges and tools appear. **Speech** has separate tabs for dictation and files. **Recording** controls your microphone, computer audio, quality and frame rate. **Window Snapping** has a hands-on tutorial. Choose a gesture or click the illustrated desktop to start practicing. Move the pointer and click again to snap the sample. You can also swipe or pinch on its title bar, or press Watch for a demonstration. Reset brings it back. The tutorial works with snapping switched off. **Hyper Key** shows a MacBook keyboard in the pinned header. The Caps Lock light and the four modifier keys show when Hyper Key is active. Switch Hyper Key on or off beside the page title. **Shortcuts** lets you change the keys assigned to each tool. **System** holds startup, privacy, permissions and the diagnostic report.
 
 ![MacBook keyboard header with Caps Lock and the four Hyper modifiers lit](images/settings-keyboard.png)
 
@@ -236,6 +236,8 @@ SET opens seven pages. **Quit Notch** is always visible at the bottom of the sid
 | REMOVE BACKGROUND NOISE | on | Enables macOS voice processing during solo dictation. When another app uses the mic, Notch leaves its voice processing alone. |
 | HEAR THE MAC'S SOUND TOO | off | Dictation also writes down what the Mac plays. The sound keeps playing. |
 | QUALITY | BALANCED | SMALL fits the selection within 1280 × 720, BALANCED within 1920 × 1080, and SHARP keeps native pixels. The limits rotate for a portrait selection. |
+| Microphone | on | Records your voice and follows input changes. |
+| Computer Audio | on | Records calls and other sound playing on the Mac. |
 | FRAMES / SEC | 60 | For recordings: at most 30 or 60 frames a second. |
 | START AT LOGIN | off | Opens Notch when you log in. Run from outside the Applications folder, it adds nothing and says MOVE TO APPLICATIONS FIRST. |
 | SOUND EFFECTS | on | Ticks, clicks and soft tones. Silent while recording either way. |
@@ -245,11 +247,24 @@ SET opens seven pages. **Quit Notch** is always visible at the bottom of the sid
 | COPY REPORT | | Copies a few lines about your Mac and how Notch is set up, to paste into an issue (see Privacy). Notch sends nothing. |
 | Quit Notch (sidebar) | | Quits Notch. A recording under way is finished first. Caps Lock and the Mac's sound come back. |
 
-The recording strip starts with MIC, SOUND and CLICKS on. It remembers changes to each switch.
-With MIC and SOUND on, the saved MP4 plays your voice and the Mac’s audio together. Notch uses the captured
-computer audio to reduce matching speaker sound in the microphone. It shares the call’s input when macOS can
-identify it. If the selected microphone cannot deliver audio, Start reports the problem. Turn MIC off for a
-computer-audio-only recording.
+### Recording interviews
+
+Leave **Microphone** and **Computer Audio** on in **Settings → Recording**. The **MIC** and **MAC** keys
+in the recording strip control the same choices. Both start on and remember changes. White keys are on.
+With both enabled, the MP4 plays both voices together on one stereo track. Notch reduces matching speaker
+sound in the mic using the captured computer audio.
+
+While recording, speak and check the **MIC** meter. Watch **MAC** when the other person speaks.
+Hover over **MIC** for the current device name. The indicators have separate meanings.
+
+- **OFF** means you chose to leave that source out. Stop and enable it for a new recording.
+- **RETRY** means the source has stopped sending samples. Notch tries to reconnect it. The other source continues.
+- **SILENT** means the mic sent five seconds of digital silence. Check the mute control and the input selected in your call.
+
+Notch looks for a shared call input, the macOS default, then the built-in microphone. When switching,
+it keeps using a working input until its replacement sends audio. If all inputs are unavailable at Start,
+Notch asks you to check the microphone. If a device disconnects during recording, speech can be missing
+until an input becomes available. Notch flags a detected interruption when saving.
 TRANSCRIBE's SPEAKERS switch is in the panel, beside PASTE LINK and CHOOSE FILE,
 and is kept too; it starts on. Settings → System shows the version and the build number, like
 Notch 0.9.0 (123).

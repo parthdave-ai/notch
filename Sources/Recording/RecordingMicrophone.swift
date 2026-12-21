@@ -1,6 +1,5 @@
 import AVFoundation
 import CoreAudio
-import ScreenCaptureKit
 
 /// A read-only snapshot. Opening an input to find out whether it is busy can itself switch a headset's audio route.
 struct RecordingMicrophone {
@@ -10,6 +9,7 @@ struct RecordingMicrophone {
     let activeIDs: Set<String>
     let unknownActivity: Bool
     let unidentifiedInput: Bool
+    var builtInID: String? = nil
 
     var mayBeInUse: Bool { unknownActivity || unidentifiedInput || !activeIDs.isEmpty }
 
@@ -22,14 +22,14 @@ struct RecordingMicrophone {
         return shared.count == 1 ? shared.first : nil
     }
 
-    @available(macOS 15, *)
-    static func configure(_ stream: SCStreamConfiguration, enabled: Bool, input: () -> Self = current) throws {
-        stream.captureMicrophone = false
-        stream.microphoneCaptureDeviceID = nil
-        guard enabled else { return }
-        guard let id = input().deviceID else { throw Unavailable() }
-        stream.microphoneCaptureDeviceID = id
-        stream.captureMicrophone = true
+    /// Only the call input, the system input, or the internal microphone. Never pick a random
+    /// connected device (for example a nearby phone) just because the headset disappeared.
+    var recordingInputs: [String] {
+        var ids = [String]()
+        for id in [deviceID, defaultID, builtInID].compactMap({ $0 }) where availableIDs.contains(id) && !ids.contains(id) {
+            ids.append(id)
+        }
+        return ids
     }
 
     @available(macOS 15, *)
@@ -71,7 +71,9 @@ struct RecordingMicrophone {
                 }
             } catch { unidentified = true }
         }
-        return Self(defaultID: preferred?.uniqueID, availableIDs: available, activeIDs: active, unknownActivity: unknown || processes == nil, unidentifiedInput: unidentified)
+        let builtIn = candidates.first { UInt32(bitPattern: $0.transportType) == kAudioDeviceTransportTypeBuiltIn }
+        return Self(defaultID: preferred?.uniqueID, availableIDs: available, activeIDs: active, unknownActivity: unknown || processes == nil,
+                    unidentifiedInput: unidentified, builtInID: builtIn?.uniqueID)
     }
 
     @available(macOS 15, *)

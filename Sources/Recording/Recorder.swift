@@ -23,12 +23,11 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var held: CMTime?                     // when the pause under way began; nil while recording
     private var gap = CMTime.zero                 // the time spent paused so far: taken off every timestamp written after
     private var callAudio: CallAudio?
-    private var microphoneClockOffset: CMTime?
-    private let microphoneArrival = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
+    private var microphone: MicrophoneCapture?
+    private var computerWatch: Task<Void, Never>?
+    private let levels = OSAllocatedUnfairLock(initialState: RecordingLevels())
     private var pendingAudio = [CMSampleBuffer]()
     private var audioFailure: Error?
-    private var metered = SCStreamOutputType.audio
-    private let peak = OSAllocatedUnfairLock(initialState: Float(0))
     private let lost = OSAllocatedUnfairLock<(() -> Void)?>(initialState: nil)   // called if the system ends the capture by itself
 
     /// Starts watching `region`. When SOUND and MIC are both enabled they share one playback track.
@@ -53,29 +52,52 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         config.sampleRate = 48000
         config.channelCount = 2
         config.excludesCurrentProcessAudio = true
-        // Resolve the input at stream creation: a call may have started since the strip was shown.
-        try RecordingMicrophone.configure(config, enabled: mic)
+        // Keep the screen and the Mac audio independent of microphone interruptions.
+        config.captureMicrophone = false
+        config.microphoneCaptureDeviceID = nil
 
         let types = configureInputs(width: config.width, height: config.height, preset: preset, fps: fps, mic: mic, sound: sound)
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
-        for type in types { try stream.addStreamOutput(self, type: type, sampleHandlerQueue: queue) }
+        for type in types where type != .microphone { try stream.addStreamOutput(self, type: type, sampleHandlerQueue: queue) }
         self.lost.withLock { $0 = lost }
         do {
             try await stream.startCapture()
-            // Even silence produces PCM. Confirm a real input callback before showing the clock.
             if mic {
-                let deadline = ContinuousClock.now + .seconds(3)
-                while microphoneArrival.withLock({ $0 == nil }) {
+                try Task.checkCancellation()
+                let capture = MicrophoneCapture(samples: queue) { [weak self] buffer, name in
+                    self?.receive(buffer, .microphone, newInput: name)
+                }
+                microphone = capture
+                capture.start()
+                // Wait for a real buffer, allowing time to retry a disappearing headset on the Mac mic.
+                let deadline = ContinuousClock.now + .seconds(5)
+                while levels.withLock({ $0.microphone.lastBuffer == nil }) {
                     guard ContinuousClock.now < deadline else { throw RecordingMicrophone.Unavailable() }
                     try await Task.sleep(for: .milliseconds(25))
                 }
             }
         } catch {
             self.lost.withLock { $0 = nil }
+            await microphone?.stop()
+            microphone = nil
             try? await stream.stopCapture()
             throw error
         }
         self.stream = stream
+        if sound {
+            computerWatch = Task { [weak self] in
+                while (try? await Task.sleep(for: .seconds(1))) != nil {
+                    guard let self else { return }
+                    // Reattach only the sound output if callbacks stop. A stream of silent PCM
+                    // is healthy and doesn't need a retry. Never tear down the video or writer.
+                    guard self.queue.sync(execute: { self.writer != nil && self.held == nil }),
+                          self.levels.withLock({ $0.retryComputerAudio() }) else { continue }
+                    try? stream.removeStreamOutput(self, type: .audio)
+                    do { try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: self.queue) }
+                    catch { Log.failed(.recording, "the computer audio output could not reconnect", error: error) }
+                }
+            }
+        }
     }
 
     /// Create the file's tracks and return the distinct capture outputs that feed them.
@@ -88,11 +110,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             ])
         }
         callAudio = sound && mic ? CallAudio() : nil
-        microphoneClockOffset = nil
-        microphoneArrival.withLock { $0 = nil }
+        levels.withLock { $0 = RecordingLevels() }
         if sound { inputs[.audio] = track(callAudio == nil ? quality.codec : kAudioFormatMPEG4AAC, channels: 2, bitrate: quality.sound) }
         if mic && !sound { inputs[.microphone] = track(kAudioFormatMPEG4AAC, channels: 1, bitrate: quality.voice) }
-        metered = mic ? .microphone : .audio
 
         for input in inputs.values { input.expectsMediaDataInRealTime = true }
         var types = Set(inputs.keys)
@@ -132,6 +152,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             self.recordingFile = recordingFile
             self.tracks = tracks
             began = now
+            levels.withLock { $0 = RecordingLevels(inputName: $0.inputName) }
             callAudio?.start(at: now)
             _ = opened()
         }
@@ -156,48 +177,43 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             let now = CMClockGetTime(CMClockGetHostTimeClock())
             gap = gap + (now - held)
             began = now
+            levels.withLock { $0 = RecordingLevels(inputName: $0.inputName) }
             self.held = nil
             callAudio?.start(at: now)
             _ = opened()
         }
     }
 
-    /// How loud the recording is, 0 to 1: the loudest sample since this was last asked. It follows the
-    /// microphone if that is on, otherwise the Mac's sound. Cheap; made to be asked 30 times a second.
-    func loudest() -> Float {
-        peak.withLock { loudest in
-            defer { loudest = 0 }
-            return loudest
-        }
-    }
-
-    var microphoneStalled: Bool {
-        microphoneArrival.withLock { $0.map { $0.duration(to: .now) > .seconds(3) } ?? false }
+    func readLevels() -> (mic: RecordingLevels.Reading, mac: RecordingLevels.Reading, name: String) {
+        levels.withLock { $0.read() }
     }
 
     func stream(_: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
         receive(sample, type)
     }
 
-    func receive(_ incoming: CMSampleBuffer, _ type: SCStreamOutputType) {
-        var sample = incoming
+    func receive(_ sample: CMSampleBuffer, _ type: SCStreamOutputType, newInput: String? = nil) {
         guard sample.isValid, sample.presentationTimeStamp.isNumeric else { return }
-        if type == .microphone {
-            guard sample.numSamples > 0, sample.formatDescription?.audioStreamBasicDescription?.mFormatID == kAudioFormatLinearPCM else { return }
-            if microphoneClockOffset == nil {
-                let now = CMClockGetTime(CMClockGetHostTimeClock())
-                // Some input devices use their own time origin. Anchor those once, preserving sample spacing.
-                let delta = now - sample.presentationTimeStamp
-                let duration = sample.duration.isNumeric ? sample.duration : .zero
-                microphoneClockOffset = abs(delta.seconds) > 5 ? delta - duration : .zero
+        if type != .screen {
+            guard sample.numSamples > 0, let format = sample.formatDescription?.audioStreamBasicDescription,
+                  format.mFormatID == kAudioFormatLinearPCM, let data = sample.dataBuffer else { return }
+            if let newInput {
+                callAudio?.inputChanged()
+                levels.withLock { $0.inputName = newInput; $0.microphone = .init(lastSignal: .now) }
             }
-            if let offset = microphoneClockOffset, offset != .zero {
-                guard let aligned = try? CMSampleBuffer(copying: sample, withNewTiming: sample.sampleTimingInfos().map {
-                    CMSampleTimingInfo(duration: $0.duration, presentationTimeStamp: $0.presentationTimeStamp + offset, decodeTimeStamp: .invalid)
-                }) else { return }
-                sample = aligned
+            guard held == nil else { return }
+            var top: Float = 0
+            if format.mFormatFlags & kAudioFormatFlagIsFloat != 0, format.mBitsPerChannel == 32 {
+                var length = 0, bytes: UnsafeMutablePointer<CChar>?
+                CMBlockBufferGetDataPointer(data, atOffset: 0, lengthAtOffsetOut: &length, totalLengthOut: nil, dataPointerOut: &bytes)
+                if length >= 4, let bytes {
+                    bytes.withMemoryRebound(to: Float.self, capacity: length / 4) { vDSP_maxmgv($0, 1, &top, vDSP_Length(length / 4)) }
+                }
             }
-            microphoneArrival.withLock { $0 = .now }
+            levels.withLock { [top] in
+                if type == .microphone { $0.microphone.observe(top, at: .now) }
+                else { $0.computer.observe(top, at: .now) }
+            }
         }
         if type == .screen {
             // Skip the "nothing changed" notices; they carry no picture.
@@ -211,16 +227,6 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
                 return
             }
             guard opened() else { first = sample; return }
-        } else if held == nil, sample.presentationTimeStamp >= began, type == metered, let data = sample.dataBuffer,
-                  sample.formatDescription?.audioStreamBasicDescription.map({ $0.mFormatFlags & kAudioFormatFlagIsFloat != 0 }) == true {
-            // The sound arrives as plain 32-bit numbers between -1 and 1; the meter wants the largest.
-            var length = 0, bytes: UnsafeMutablePointer<CChar>?, top: Float = 0
-            CMBlockBufferGetDataPointer(data, atOffset: 0, lengthAtOffsetOut: &length, totalLengthOut: nil, dataPointerOut: &bytes)
-            if length >= 4, let bytes {
-                bytes.withMemoryRebound(to: Float.self, capacity: length / 4) { vDSP_maxmgv($0, 1, &top, vDSP_Length(length / 4)) }
-            }
-            let loudest = min(top, 1)
-            peak.withLock { $0 = max($0, loudest) }
         }
         if let callAudio, type != .screen, writer != nil, held == nil {
             do { try callAudio.append(sample, microphone: type == .microphone, emit: enqueueAudio) }
@@ -313,6 +319,11 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     func stop() async throws -> URL? {
         let end = CMClockGetTime(CMClockGetHostTimeClock())
         lost.withLock { $0 = nil }
+        computerWatch?.cancel()
+        await computerWatch?.value
+        computerWatch = nil
+        await microphone?.stop()
+        microphone = nil
         try? await stream?.stopCapture()
         stream = nil
         let finished: (writer: AVAssetWriter, file: RecordingCopy.PendingRecording, end: CMTime, picture: Bool)? = queue.sync {

@@ -1,22 +1,18 @@
 import SwiftUI
 
-/// The small row of keys that floats by a recording's region: pictures only, no words.
-/// Before recording: the grip, the four options (CAM only on a Mac with a camera),
-/// then the key that starts and the cross that calls it off.
-/// While recording the options are gone: the grip, the pause key, and one block that holds the stop
-/// square and the clock.
-///
-/// The start key and that block are one key, and its left edge never moves on the screen. Everything
+/// The strip shows both audio choices before recording and independent meters while live.
+/// Start becomes Stop and a clock. Its left edge stays fixed on the screen. Everything
 /// left of it sits in a slot as wide as it ever gets and hugs the key, so when the options fold away
 /// the grip slides up to it. The window is a fixed see-through canvas that all of this happens inside.
 struct Strip: View {
     let tools: Tools
     let session: Session
     private static let pictures = ["CAM": "FILM", "MIC": "DICT", "SOUND": "SOUND", "CLICKS": "CLICKS"]
-    private static let labels = ["CAM": "Camera overlay", "MIC": "Record microphone", "SOUND": "Record Mac audio", "CLICKS": "Show clicks"]
+    private static let labels = ["CAM": "Camera overlay", "MIC": "Microphone · Your voice", "SOUND": "Computer audio · What your Mac plays", "CLICKS": "Show clicks"]
     static let fold: CGFloat = 2 + 3 * 24                                   // the three shape keys that unfold beside the camera key
     static let option: CGFloat = 28 + 2                                     // one option's key and the gap beside it
-    private static let slot: CGFloat = 4 + 18 + 4 * 28 + 3 * 2 + fold + 9   // the edge, the grip, four options with their gaps, the shape keys, the line after them
+    private static let audioKey: CGFloat = 56
+    private static let slot: CGFloat = 4 + 18 + 2 * 28 + 2 * audioKey + 3 * 2 + fold + 9   // the edge, the grip, four options with their gaps, the shape keys, the line after them
     static let width = slot + 28 + 60 + 9 + 4                        // and then the block at its widest ("9:59:59"), and the edge
 
     var body: some View {
@@ -35,7 +31,14 @@ struct Strip: View {
                     // 2pt between the options, as between the segments of a gauge: two that are on stay two blocks.
                     HStack(spacing: 2) {
                         ForEach(session.offered, id: \.self) { option in
-                            Key(on: session.switchedOn.contains(option), lit: true) { session.toggle(option) } label: { cell(Strip.pictures[option]!) }
+                            Key(on: session.switchedOn.contains(option), lit: true) { session.toggle(option) } label: {
+                                if option == "MIC" || option == "SOUND" {
+                                    HStack(spacing: 0) {
+                                        cell(Strip.pictures[option]!)
+                                        Text(option == "MIC" ? "MIC" : "MAC").font(mono(10)).padding(.trailing, 5)
+                                    }.frame(width: Strip.audioKey)
+                                } else { cell(Strip.pictures[option]!) }
+                            }
                                 .accessibilityLabel(Strip.labels[option] ?? option)
                                 .accessibilityValue(session.switchedOn.contains(option) ? "On" : "Off")
                                 .help((Strip.labels[option] ?? option) + (session.switchedOn.contains(option) ? " · On" : " · Off"))
@@ -56,6 +59,7 @@ struct Strip: View {
                     }
                     Rectangle().fill(unlit).frame(width: 1, height: 14).padding(.horizontal, 4)
                 } else if started != nil, session.paused == nil {
+                    AudioMeters(session: session)
                     Key { session.pause() } label: { cell("PAUSE") }.accessibilityLabel("Pause recording").help("Pause recording").padding(.trailing, 2)
                 } else if started != nil {
                     // Paused: the triangle carries on. It is lit, because it is the key to press next.
@@ -86,6 +90,46 @@ struct Strip: View {
     }
 }
 
+/// A disabled source always reads OFF. An interruption keeps the same width as a live meter.
+private struct AudioMeters: View {
+    let session: Session
+
+    var body: some View {
+        HStack(spacing: 10) {
+            meter("MIC", session.micMeter, enabled: session.switchedOn.contains("MIC"), detail: session.inputName)
+            meter("MAC", session.macMeter, enabled: session.switchedOn.contains("SOUND"), detail: "Computer audio")
+        }.padding(.horizontal, 7)
+    }
+
+    private func meter(_ label: String, _ reading: Session.Meter, enabled: Bool, detail: String) -> some View {
+        let status: String
+        if !enabled { status = "OFF" }
+        else if reading.state == .silent { status = "SILENT" }
+        else if reading.state == .missing { status = "RETRY" }
+        else { status = "" }
+        return HStack(spacing: 5) {
+            Text(label).foregroundStyle(enabled ? .white : gray)
+            Group {
+                if status.isEmpty {
+                    HStack(spacing: 2) {
+                        ForEach(0..<8, id: \.self) { step in
+                            Rectangle().fill(reading.level * 8 > Double(step) ? Color.white : unlit)
+                                .frame(width: 3, height: 10)
+                        }
+                    }
+                } else {
+                    Text(status).foregroundStyle(enabled ? amber : gray).tracking(0)
+                }
+            }.frame(width: 40, alignment: .leading)
+        }
+        .font(mono(10)).tracking(0.5).frame(height: 22)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label == "MIC" ? "Microphone " + detail : detail)
+        .accessibilityValue(status.isEmpty ? String(Int(reading.level * 100)) + "%" : status)
+        .help(detail + (status.isEmpty ? "" : " · " + status))
+    }
+}
+
 /// A recording's clock: the time since `started`, standing still at `paused`. Since a pause moves
 /// `started` later when it ends, this is always the length the file will have.
 struct RecordingClock: View {
@@ -106,18 +150,14 @@ private func cell(_ glyph: String) -> some View { Glyph(name: glyph).frame(width
 
 /// The key that starts the recording and, in the same place, the block that stops it.
 /// Before: a red dot in a red outline. While recording it widens into a block with the stop square
-/// and the clock, outlined in red, and red rises inside it with the sound level; with no sound being
-/// recorded it is simply red. Paused, it is white and still, and the lit triangle beside it carries on.
-/// It is the only view that reads the loudness, so the 30 updates a second redraw nothing else.
+/// and the clock. Paused, it is white and still, with the resume key beside it.
 private struct Main: View {
     let session: Session
     let action: () -> Void
     @State private var hot = false
-    @Environment(\.displayScale) private var scale
 
     var body: some View {
         let started = session.started, idle = session.requestedAt == nil, live = started != nil && session.paused == nil
-        let heard = session.switchedOn.contains("MIC") || session.switchedOn.contains("SOUND")
         HStack(spacing: 0) {
             cell(idle ? "REC" : "STOP")
             if let started {
@@ -131,7 +171,7 @@ private struct Main: View {
         .foregroundStyle(idle ? (hot ? .white : red) : live || !hot ? .white : .black)
         .background(alignment: .bottom) {
             if live {
-                red.frame(height: (22 * (heard ? session.loudness : 1) * scale).rounded() / scale)   // the fill's top edge sits on a whole pixel
+                red
             } else if hot {
                 idle ? red : Color.white   // under the pointer: red before the start, white during a pause
             }
